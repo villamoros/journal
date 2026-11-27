@@ -1,0 +1,76 @@
+import { describe, expect, it, vi } from "vitest";
+
+import type { GraphqlExecutor } from "@/modules/editorial/articles/article-repository";
+import { createStudioRepository, plainSummary } from "./repository";
+
+const revision = "2026-11-25T14:00:00.000Z";
+const newer = "2026-11-25T14:03:00.000Z";
+const draft = {
+  id: "edition123", slug: "arquitectura", routeKey: "es/arquitectura", title: "Arquitectura", language: "es",
+  updatedAt: revision, bodyBlocks: [{ __typename: "TextSection", id: "block123" }],
+  published: [{ updatedAt: newer }],
+};
+const save = { action: "save", id: draft.id, revision, title: "Otra arquitectura", dek: "", excerpt: "", seoTitle: "", seoDescription: "" } as const;
+const release = { id: draft.id, slug: draft.slug, locale: "es" } as const;
+
+describe("Studio editorial repository", () => {
+  it("guards the write itself against a revision change after the initial read", async () => {
+    const execute = vi.fn<GraphqlExecutor>().mockResolvedValueOnce({ articleEdition: draft })
+      .mockResolvedValueOnce({ result: { edges: [] } });
+    await expect(createStudioRepository(execute).mutate(save)).rejects.toMatchObject({ code: "revision_conflict" });
+    expect(execute.mock.calls[1][1]).toMatchObject({ where: { id: draft.id, updatedAt: revision }, data: { title: save.title } });
+  });
+
+  it("preserves formatted summaries and updates simple summaries as rich text", async () => {
+    const formatted = { children: [{ type: "paragraph", children: [{ text: "Texto", bold: true }] }] };
+    expect(plainSummary(formatted)).toBe(null);
+    const plain = { children: [{ type: "paragraph", children: [{ text: "Texto" }] }] };
+    expect(plainSummary(plain)).toBe("Texto");
+    const execute = vi.fn<GraphqlExecutor>().mockResolvedValueOnce({ articleEdition: { ...draft, summary: { raw: formatted } } })
+      .mockResolvedValueOnce({ articleEdition: draft })
+      .mockResolvedValueOnce({ result: { edges: [{ node: { id: draft.id, updatedAt: newer } }] } });
+    const repository = createStudioRepository(execute);
+    await expect(repository.mutate({ ...save, summary: "Texto" })).rejects.toMatchObject({ code: "formatted_summary" });
+    expect(execute).toHaveBeenCalledTimes(1);
+    await expect(repository.mutate({ ...save, summary: "Texto" })).resolves.toBe(newer);
+    expect(execute.mock.calls[2][1]).toMatchObject({ data: { summary: plain } });
+  });
+
+  it("checks language and targets the edition and stage selected for release", async () => {
+    const result = { result: { edges: [{ node: { id: draft.id, updatedAt: newer } }] } };
+    const execute = vi.fn<GraphqlExecutor>().mockResolvedValueOnce({ articleEdition: draft })
+      .mockResolvedValueOnce({ articleEdition: draft }).mockResolvedValueOnce(result)
+      .mockResolvedValueOnce({ articleEdition: draft }).mockResolvedValueOnce(result);
+    const repository = createStudioRepository(execute);
+    await expect(repository.mutate({ ...release, action: "publish", revision, locale: "en" })).rejects.toMatchObject({ code: "route_mismatch" });
+    expect(execute).toHaveBeenCalledTimes(1);
+    await repository.mutate({ ...release, action: "publish", revision });
+    await repository.mutate({ ...release, action: "unpublish", revision: newer });
+    expect(execute).toHaveBeenNthCalledWith(3, expect.stringContaining("from: DRAFT, to: [PUBLISHED]"), { where: { id: draft.id, updatedAt: revision } });
+    expect(execute).toHaveBeenNthCalledWith(5, expect.stringContaining("stage: PUBLISHED, from: [PUBLISHED]"), { where: { id: draft.id, updatedAt: newer } });
+  });
+
+  it("rejects creation in a language the CMS does not support", async () => {
+    const execute = vi.fn<GraphqlExecutor>().mockResolvedValueOnce({
+      language: { enumValues: [{ name: "es" }] }, type: { enumValues: [{ name: "article" }] }, create: { inputFields: [] },
+    });
+    await expect(createStudioRepository(execute).create({ action: "create", locale: "en", slug: "modular", title: "Modular design" }))
+      .rejects.toMatchObject({ code: "language_unavailable" });
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("deletes only the confirmed edition and revision", async () => {
+    const execute = vi.fn<GraphqlExecutor>().mockResolvedValueOnce({ articleEdition: draft })
+      .mockResolvedValueOnce({ articleEdition: draft })
+      .mockResolvedValueOnce({ articleEdition: draft })
+      .mockResolvedValueOnce({ result: { edges: [{ node: { id: draft.id } }] } });
+    const repo = createStudioRepository(execute);
+    await expect(repo.mutate({ ...release, action: "delete", revision, slug: "otra-edicion" })).rejects.toMatchObject({ code: "route_mismatch" });
+    await expect(repo.mutate({ ...release, action: "delete", revision: newer })).rejects.toMatchObject({ code: "revision_conflict" });
+    expect(execute).toHaveBeenCalledTimes(2);
+    await expect(repo.mutate({ ...release, action: "delete", revision })).resolves.toBe(revision);
+    expect(execute).toHaveBeenNthCalledWith(4,
+      expect.stringContaining("deleteManyArticleEditionsConnection(where: $where, first: 1)"),
+      { where: { id: draft.id, updatedAt: revision } });
+  });
+});

@@ -13,6 +13,16 @@ jobs:
     name: Lint, types, tests and build
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: journal
+          POSTGRES_PASSWORD: journal_test
+          POSTGRES_DB: journal_test
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U journal -d journal_test" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -25,6 +35,8 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+        env:
+          TEST_DATABASE_URL: postgresql://journal:journal_test@localhost:5432/journal_test
       - run: npm run build
 
   secret-scan:

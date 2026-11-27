@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { useReaderState } from "@/modules/reader/use-reader-state";
 
 export type ThemePreference = "light" | "dark" | "system";
 
@@ -22,6 +23,8 @@ function resolveTheme(preference: ThemePreference) {
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [preference, setPreferenceState] = useState<ThemePreference>("system");
   const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">("light");
+  const { userId, state, update: updateReader } = useReaderState();
+  const accountTheme = state.preferences.theme;
 
   const apply = useCallback((next: ThemePreference) => {
     const resolved = resolveTheme(next);
@@ -40,6 +43,15 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, [apply]);
 
   useEffect(() => {
+    if (!userId || !accountTheme) return;
+    queueMicrotask(() => {
+      try { window.localStorage.setItem(STORAGE_KEY, accountTheme); } catch { /* Cache can be unavailable. */ }
+      setPreferenceState(accountTheme);
+      apply(accountTheme);
+    });
+  }, [accountTheme, apply, userId]);
+
+  useEffect(() => {
     if (preference !== "system") return;
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     const update = () => apply("system");
@@ -48,10 +60,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, [apply, preference]);
 
   const setPreference = useCallback((next: ThemePreference) => {
-    window.localStorage.setItem(STORAGE_KEY, next);
+    try { window.localStorage.setItem(STORAGE_KEY, next); } catch { /* Cache can be unavailable. */ }
     setPreferenceState(next);
     apply(next);
-  }, [apply]);
+    if (userId) void updateReader({ action: "theme", value: next });
+  }, [apply, updateReader, userId]);
 
   const toggleTheme = useCallback(() => setPreference(resolvedTheme === "dark" ? "light" : "dark"), [resolvedTheme, setPreference]);
   const value = useMemo(() => ({ preference, resolvedTheme, setPreference, toggleTheme }), [preference, resolvedTheme, setPreference, toggleTheme]);

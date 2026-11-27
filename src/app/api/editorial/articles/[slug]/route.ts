@@ -6,19 +6,20 @@ import {
   articleLocaleSchema,
   parseArticleSlug,
 } from "@/modules/editorial/articles/article-contract";
-import { getPublishedArticle } from "@/modules/editorial/articles/article-repository";
-import { executeHygraphQuery, HygraphRequestError } from "@/shared/graphql/hygraph";
+import { queryPublishedDetail } from "@/modules/editorial/articles/article-service";
+import { HygraphRequestError } from "@/shared/graphql/hygraph";
 import { logger } from "@/shared/observability/logger";
 
 type RouteContext = { params: Promise<{ slug: string }> };
 
 export async function GET(request: Request, context: RouteContext): Promise<Response> {
   const requestId = randomUUID();
+  let slug;
 
   try {
     const locale = articleLocaleSchema.parse(new URL(request.url).searchParams.get("locale") ?? "es");
-    const slug = parseArticleSlug((await context.params).slug);
-    const article = await getPublishedArticle(locale, slug, executeHygraphQuery);
+    slug = parseArticleSlug((await context.params).slug);
+    const article = await queryPublishedDetail(locale, slug);
 
     if (!article) {
       return Response.json(
@@ -31,7 +32,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
       headers: { "cache-control": "public, max-age=60", "x-request-id": requestId },
     });
   } catch (error) {
-    if (error instanceof ZodError) {
+    if (!slug && error instanceof ZodError) {
       return Response.json(
         { error: "invalid_article_route", requestId },
         { status: 400, headers: { "x-request-id": requestId } },

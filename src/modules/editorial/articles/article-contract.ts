@@ -15,6 +15,10 @@ export const articleListQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(24).default(12),
   discipline: slugSchema.optional(),
   series: slugSchema.optional(),
+  q: z.string().trim().max(100).optional(),
+  sort: z.enum(["recent", "short"]).optional(),
+  time: z.enum(["short", "long"]).optional(),
+  type: z.enum(["article", "essay", "guide", "caseStudy"]).optional(),
 });
 
 export type ArticleLocale = z.infer<typeof articleLocaleSchema>;
@@ -35,8 +39,39 @@ export type ArticleSummary = {
   readingMinutes: number | null;
   publishedAt: string | null;
   updatedAt: string;
+  noIndex?: boolean;
   disciplines: ArticleTaxonomy[];
   series: ArticleTaxonomy | null;
+};
+
+export type ArticleDetail = ArticleSummary & {
+  dek?: string | null;
+  summary?: { raw: unknown } | null;
+  author?: { name: string } | null;
+  bodyBlocks: EditorialBlock[];
+  resources: { id: string; label: string; asset: { url: string } | null }[];
+  translationSlug: string | null;
+  seoTitle?: string | null;
+  seoDescription?: string | null;
+  noIndex?: boolean | null;
+};
+
+export type EditorialBlock = {
+  __typename: string;
+  id: string;
+  anchorId?: string | null;
+  heading?: string | null;
+  headingLevel?: number | null;
+  content?: { raw: unknown } | null;
+  asset?: { url: string } | null;
+  alt?: string | null;
+  caption?: string | null;
+  title?: string | null;
+  code?: string | null;
+  quote?: string | null;
+  attribution?: string | null;
+  data?: unknown;
+  accessibleSummary?: string | null;
 };
 
 export type ArticleListResult = {
@@ -56,6 +91,10 @@ export function parseArticleListQuery(searchParams: URLSearchParams): ArticleLis
     limit: searchParams.get("limit") ?? undefined,
     discipline: searchParams.get("discipline") ?? undefined,
     series: searchParams.get("series") ?? undefined,
+    q: searchParams.get("q") ?? undefined,
+    sort: searchParams.get("sort") || undefined,
+    time: searchParams.get("time") || undefined,
+    type: searchParams.get("type") || undefined,
   });
 }
 

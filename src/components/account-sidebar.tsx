@@ -1,39 +1,42 @@
 "use client";
 
+import { useClerk, useUser } from "@clerk/nextjs";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import { readerRoutes, type ReaderSection } from "@/modules/reader/state";
 import { Book, Chart, Comment, LogOut, Settings } from "./icons";
 
-const accountNavigation = [
-  ["Mi Biblioteca", "/es/mi-espacio/biblioteca", Book],
-  ["Progreso de Lectura", "/es/mi-espacio/progreso", Chart],
-  ["Mis Comentarios", "/es/mi-espacio/comentarios", Comment],
-  ["Preferencias", "/es/mi-espacio/preferencias", Settings],
-] as const;
+export const accountLabels = {
+  es: { space: "Mi espacio", library: "Mi biblioteca", progress: "Progreso de lectura", comments: "Mis comentarios", preferences: "Preferencias", reader: "Lector", signOut: "Cerrar sesión" },
+  en: { space: "My space", library: "My library", progress: "Reading progress", comments: "My comments", preferences: "Preferences", reader: "Reader", signOut: "Sign out" },
+} as const;
 
-type AccountSidebarProps = { quote?: string };
+const sections = { library: Book, progress: Chart, comments: Comment, preferences: Settings } satisfies Record<ReaderSection, typeof Book>;
 
-export function AccountSidebar({ quote = "Leer, discutir y construir conocimiento es también una forma de ingeniería." }: AccountSidebarProps) {
-  const pathname = usePathname();
+export function AccountSidebar({ locale, studio = false }: { locale: "es" | "en"; studio?: boolean }) {
+  const { user } = useUser();
+  const { signOut } = useClerk();
+  const path = usePathname();
+  const copy = accountLabels[locale];
+  const name = user?.fullName || user?.username || copy.reader;
 
-  return (
-    <aside className="account-sidebar">
-      <div className="account-profile">
-        <span className="account-avatar">JV<b /></span>
-        <h2>Juan Villamoros</h2>
-        <p>@villamoros</p>
-        <small>Lector · Autor</small>
-      </div>
-      <nav aria-label="Mi espacio">
-        {accountNavigation.map(([label, href, Icon]) => <Link key={href} href={href} className={pathname === href ? "active" : ""}><Icon />{label}</Link>)}
-      </nav>
-      <div className="account-quote" aria-hidden="true">
-        <svg viewBox="0 0 180 120"><path d="M88 102c4-17 1-31 6-47 4-11 11-20 15-34M92 60c-10-13-24-18-35-22M97 49c14-7 29-7 42-3M106 28c-8-8-15-11-23-14M87 101c-11 3-22 5-33 4" /><path d="M50 35c7-13 20-15 29-7 2-14 18-20 28-9 10-9 25-3 24 8 16-4 27 11 18 23 7 9-2 20-14 19-4 13-22 14-30 5-9 11-27 6-29-6-14 7-27-6-20-18-9-1-12-11-6-15Z" /></svg>
-        <blockquote>{`“${quote}”`}</blockquote>
-        <span />
-      </div>
-      <button className="account-logout" type="button"><LogOut />Cerrar sesión</button>
-    </aside>
-  );
+  return <aside className="account-sidebar">
+    <div className="account-profile">
+      {user?.hasImage ? <Image className="account-avatar" src={user.imageUrl} width={72} height={72} alt="" unoptimized /> : <span className="account-avatar" aria-hidden="true">{name.trim().slice(0, 1).toUpperCase()}</span>}
+      <h2>{name}</h2>
+      {user?.username ? <p>@{user.username}</p> : null}
+    </div>
+    <nav aria-label={copy.space}>
+      {(Object.keys(sections) as ReaderSection[]).map((section) => {
+        const Icon = sections[section];
+        const href = readerRoutes[locale][section];
+        const active = path === href;
+        return <Link key={href} href={href} className={active ? "active" : undefined} aria-current={active ? "page" : undefined}><Icon />{copy[section]}</Link>;
+      })}
+      {studio && <Link href="/admin"><Settings />Journal Studio</Link>}
+    </nav>
+    <button className="account-logout" type="button" onClick={() => void signOut({ redirectUrl: `/${locale}` })}><LogOut />{copy.signOut}</button>
+  </aside>;
 }

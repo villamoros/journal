@@ -17,6 +17,7 @@ coverage/
 .vercel/
 
 # Logs and OS files
+.journal-data/
 *.log
 .DS_Store
 Thumbs.db

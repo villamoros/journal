@@ -40,6 +40,8 @@ Cada incremento debe ser desplegable en preview, pequeño, reversible y cubierto
 
 ## Fase 3 — Identidad y Mi espacio
 
+**Primer incremento local:** las ocho rutas ES/EN requieren sesión Clerk. Guardados, progreso y preferencias de lectura se guardan en el navegador por cuenta. El seguimiento automático es optativo. La aceptación de persistencia en servidor y RLS sigue pendiente de la decisión sobre la base operativa.
+
 - Clerk con páginas de acceso.
 - Provisionamiento idempotente de `profiles` por webhook y reparación al primer login.
 - Migraciones Supabase, RLS y repositorios.
@@ -50,6 +52,8 @@ Cada incremento debe ser desplegable en preview, pequeño, reversible y cubierto
 **Aceptación:** los datos privados solo son visibles al dueño; una caída de Supabase no rompe artículos públicos; Clerk sigue siendo el único login.
 
 ## Fase 4 — Comunidad y moderación
+
+**Primer incremento local:** SQLite comparte publicaciones, respuestas, comentarios, reportes y decisiones de moderación entre las sesiones del mismo servidor. La edición del autor tiene una ventana de 15 minutos. Los reportes entran en revisión y la visibilidad cambia por decisión del propietario. La base de producción y la política final de cuarentena siguen pendientes.
 
 - Publicaciones autónomas por tipo, respuestas, comentarios de artículos y edición con ventana definida.
 - Etiquetas y filtros de comunidad; reacciones solo si se aprueban como alcance real.
@@ -76,6 +80,8 @@ Cada incremento debe ser desplegable en preview, pequeño, reversible y cubierto
 **Tests:** owner/no-owner, CSRF/origin, conflicto/autosave, reordenamiento, zona horaria, worker duplicado, fallo parcial de mutación, publicación independiente, import dry-run, webhook duplicado, privacidad de lectores y reconciliación.
 
 **Aceptación:** ningún token de gestión llega al cliente; no-owner no puede mutar aunque invoque el endpoint manualmente; se confirma visualmente idioma/slug antes de publicar; una programación duplicada produce una sola acción; Studio no muestra controles multiusuario aún no aprobados.
+
+El primer incremento incluye acceso del propietario, búsqueda editorial, edición de metadatos y resumen, recuperación local, vista previa y confirmación de publicación. La biblioteca y el calendario consultan publicaciones de Hygraph. Quedan pendientes el editor de bloques, el reordenamiento, la programación y el flujo del webhook. La prueba de escritura real requiere el token de Studio y contenido de prueba en Hygraph.
 
 ## Fase 6 — Newsletter y analítica
 

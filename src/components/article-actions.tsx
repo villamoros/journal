@@ -2,11 +2,14 @@
 
 import { useState } from "react";
 
-import { Bookmark, Download, More, Share } from "./icons";
+import type { ReaderArticle } from "@/modules/reader/state";
+import { Download, Share } from "./icons";
+import { SaveArticle } from "./reader-article-controls";
 
-export function ArticleHeroActions() {
-  const [saved, setSaved] = useState(false);
-  const [shared, setShared] = useState(false);
+export function ArticleHeroActions({ article }: { article: ReaderArticle }) {
+  const [feedback, setFeedback] = useState<"copied" | "error" | null>(null);
+  const es = article.locale === "es";
+  const share = es ? "Compartir" : "Share";
 
   async function shareArticle() {
     const data = { title: document.title, url: window.location.href };
@@ -14,27 +17,23 @@ export function ArticleHeroActions() {
     try {
       if (navigator.share) {
         await navigator.share(data);
-      } else {
-        await navigator.clipboard.writeText(data.url);
+        return;
       }
+      await navigator.clipboard.writeText(data.url);
+      setFeedback("copied");
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
-      throw error;
+      setFeedback("error");
     }
-
-    setShared(true);
-    window.setTimeout(() => setShared(false), 1800);
   }
 
   return (
     <div className="article-hero-actions">
-      <button type="button" aria-pressed={saved} onClick={() => setSaved((value) => !value)}>
-        <Bookmark /> <span>{saved ? "Guardado" : "Guardar"}</span>
+      <SaveArticle key={article.id} article={article} />
+      <button type="button" onClick={shareArticle} aria-label={share}>
+        <Share /> <span>{share}</span>
       </button>
-      <button type="button" onClick={shareArticle}>
-        <Share /> <span>{shared ? "Enlace copiado" : "Compartir"}</span>
-      </button>
-      <button type="button" aria-label="Más opciones"><More /></button>
+      <output aria-live="polite">{feedback === "copied" ? es ? "Enlace copiado" : "Link copied" : feedback === "error" ? es ? "No se pudo compartir" : "Could not share" : ""}</output>
     </div>
   );
 }

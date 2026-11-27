@@ -9,18 +9,16 @@ describe("server environment", () => {
 
   it("reports missing integrations without exposing values", () => {
     const status = getIntegrationStatus({
-      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co",
-      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "publishable",
-      SUPABASE_SECRET_KEY: "secret",
+      DATABASE_URL: "postgresql://journal:secret@localhost/journal",
     });
 
-    expect(status.supabase).toEqual({ configured: true, missing: [] });
+    expect(status.postgres).toEqual({ configured: true, missing: [] });
     expect(status.clerk.configured).toBe(false);
     expect(status.clerk.missing).toContain("CLERK_SECRET_KEY");
     expect(JSON.stringify(status)).not.toContain("secret");
   });
 
   it("rejects malformed URLs", () => {
-    expect(() => readServerEnv({ NEXT_PUBLIC_SUPABASE_URL: "not-a-url" })).toThrow();
+    expect(() => readServerEnv({ HYGRAPH_CONTENT_API_URL: "not-a-url" })).toThrow();
   });
 });

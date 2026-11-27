@@ -5,16 +5,16 @@ const optionalUrl = z.union([z.url(), z.literal("")]).optional();
 
 const serverEnvSchema = z.object({
   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: z.string().optional(),
-  NEXT_PUBLIC_SUPABASE_URL: optionalUrl,
-  NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: z.string().optional(),
+  DATABASE_URL: z.string().optional(),
   CLERK_SECRET_KEY: z.string().optional(),
   CLERK_WEBHOOK_SIGNING_SECRET: z.string().optional(),
   CLERK_WEBHOOK_SECRET: z.string().optional(),
   OWNER_CLERK_USER_ID: z.string().optional(),
-  SUPABASE_SECRET_KEY: z.string().optional(),
   HYGRAPH_CONTENT_API_URL: optionalUrl,
   HYGRAPH_MANAGEMENT_API_URL: optionalUrl,
   HYGRAPH_CONTENT_API_TOKEN: z.string().optional(),
+  HYGRAPH_PREVIEW_API_TOKEN: z.string().optional(),
+  HYGRAPH_STUDIO_API_TOKEN: z.string().optional(),
   HYGRAPH_MANAGEMENT_API_TOKEN: z.string().optional(),
   HYGRAPH_WEBHOOK_SECRET: z.string().optional(),
   BREVO_API_KEY: z.string().optional(),
@@ -35,11 +35,7 @@ const integrationRequirements = {
     "CLERK_SECRET_KEY",
     "OWNER_CLERK_USER_ID",
   ],
-  supabase: [
-    "NEXT_PUBLIC_SUPABASE_URL",
-    "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
-    "SUPABASE_SECRET_KEY",
-  ],
+  postgres: ["DATABASE_URL"],
   hygraph: ["HYGRAPH_CONTENT_API_URL"],
   brevo: ["BREVO_API_KEY", "BREVO_WEBHOOK_SECRET"],
 } as const;

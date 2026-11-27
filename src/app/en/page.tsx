@@ -1,18 +1,9 @@
-import type { Metadata } from "next";
-import Image from "next/image";
-import Link from "next/link";
+import { EditorialHome } from "@/components/editorial-home";
 
-import { HomeHeader } from "@/components/home-header";
-import { ArrowRight, ArrowUpRight, Bookmark, Envelope } from "@/components/icons";
+export const metadata = {
+  title: "Villamoros Journal — Ideas, systems and technology",
+};
 
-export const metadata: Metadata = { title: "Villamoros Journal — Ideas, systems and technology", description: "Essays and field notes about software engineering, systems architecture, artificial intelligence and technological thinking." };
-
-const articles = [
-  ["Software Architecture", "Architectural mistakes you discover when an application grows", "/images/editorial/windswept-pine.png"],
-  ["Software Engineering", "Architecture diagrams that help you think, not only document", "/images/editorial/modular-blocks.png"],
-  ["Artificial Intelligence", "AI agents in production: patterns, risks and design decisions", "/images/editorial/coastal-cliffs.png"],
-] as const;
-
-export default function EnglishHomePage() {
-  return <><HomeHeader /><main><div className="side-index" aria-hidden="true"><span>00 / Journal</span><i /></div><section className="hero page-shell"><div className="hero-copy"><div className="eyebrow"><span />00 / Villamoros Journal</div><h1>Ideas, systems and decisions that build <em>software.</em></h1><p>Essays, foundations and practical experience in software engineering, systems architecture, artificial intelligence and technological thinking.</p><div className="hero-actions"><Link href="/en/articulos" className="button primary">Explore articles <ArrowUpRight /></Link><a href="#newsletter" className="button secondary"><Envelope />Subscribe to the newsletter</a></div></div><div className="hero-visual"><div className="hero-frame"><Image src="/images/editorial/coastal-cliffs.png" alt="Mediterranean cliffs by the sea" fill loading="eager" fetchPriority="high" sizes="(max-width: 900px) 100vw, 48vw" /></div><Link href="/en/articulos/decisiones-arquitectonicas-y-atributos-de-calidad" className="featured-note"><b /><small>Featured article</small><h2>Why learning frameworks is not enough to understand architecture.</h2><span>Software Architecture</span><strong>Read article <ArrowUpRight /></strong></Link></div></section><section className="pathways page-shell"><Link href="/en/articulos"><em>01 /</em><span><strong>Recent articles</strong><small>Latest Journal publications.</small></span></Link><Link href="/en/series"><em>02 /</em><span><strong>Academic series</strong><small>Progressive reading collections.</small></span></Link><Link href="/en/comunidad"><em>03 /</em><span><strong>Community</strong><small>Shared discussion, ideas and learning.</small></span></Link></section><section className="discovery page-shell"><div className="latest-section"><div className="section-heading"><div><div className="eyebrow"><span />01 / Latest writing</div><h2>Latest articles</h2></div><Link href="/en/articulos">View all <ArrowRight /></Link></div><div className="article-grid">{articles.map(([discipline,title,image]) => <article className="article-card" key={title}><Link href="/en/articulos" className="article-image"><Image src={image} alt="" fill sizes="(max-width: 700px) 100vw, 22vw" /></Link><small>{discipline}</small><h3><Link href="/en/articulos">{title}</Link></h3><footer><span>Nov 2026 · 12 min</span><button type="button" aria-label={`Save ${title}`}><Bookmark /></button></footer></article>)}</div></div><div className="discipline-section"><div className="eyebrow"><span />Disciplines</div><h2>Explore by area</h2><ol>{["Software Architecture","Software Engineering","Artificial Intelligence","Product Design","Systems Engineering","Technology Strategy"].map((name,index) => <li key={name}><Link href="/en/disciplinas"><i /><span>0{index+1}</span><strong>{name}</strong><ArrowRight /></Link></li>)}</ol></div><div id="newsletter" className="newsletter-card"><div className="eyebrow light"><span />Newsletter</div><h2>Ideas worth a second reading.</h2><p>New essays, series and technical reflections delivered to your inbox.</p></div></section></main><footer className="site-footer page-shell"><span>© 2026 Villamoros Journal</span><span>Ideas, systems and technology.</span></footer></>;
+export default function Page() {
+  return <EditorialHome locale="en" />;
 }

@@ -1,0 +1,101 @@
+"use client";
+
+import { useAuth } from "@clerk/nextjs";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { DEFAULT_READER_STATE, parseReaderState, readerStorageKey, stateSchema, type ReaderCommand, type ReaderState } from "./state";
+
+type Snapshot = { state: ReaderState; revision: number };
+const unavailable = Symbol("reader unavailable");
+const snapshots = new Map<string, Snapshot | typeof unavailable>();
+const loading = new Map<string, Promise<void>>();
+const writes = new Map<string, Promise<boolean>>();
+const listeners = new Set<() => void>();
+const serverSnapshot = () => undefined;
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+function publish(userId: string, snapshot: Snapshot | typeof unavailable) {
+  const previous = snapshots.get(userId);
+  if (snapshot !== unavailable && previous && previous !== unavailable && previous.revision >= snapshot.revision) return;
+  snapshots.set(userId, snapshot);
+  for (const listener of listeners) listener();
+}
+
+async function request(userId: string, command?: ReaderCommand): Promise<Snapshot> {
+  const headers = { "x-journal-reader": userId, ...(command && { "content-type": "application/json" }) };
+  const response = await fetch("/api/reader", {
+    headers, method: command ? "POST" : "GET", cache: "no-store",
+    ...(command && { body: JSON.stringify(command), keepalive: command.action === "article" }),
+  });
+  if (!response.ok) throw new Error("Reader data unavailable");
+  const data = await response.json();
+  if (!Number.isSafeInteger(data.revision) || data.revision < 0) throw new Error("Invalid reader revision");
+  return { state: stateSchema.parse(data.state), revision: data.revision };
+}
+
+function legacyState(userId: string) {
+  try {
+    const value = window.localStorage.getItem(readerStorageKey(userId));
+    return value ? parseReaderState(value) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function load(userId: string) {
+  if (loading.has(userId)) return;
+  const requestInProgress = (async () => {
+    try {
+      const snapshot = await request(userId);
+      const legacy = snapshot.revision === 0 ? legacyState(userId) : undefined;
+      publish(userId, legacy ? await request(userId, { action: "import", state: legacy }) : snapshot);
+    } catch {
+      if (!snapshots.get(userId)) publish(userId, unavailable);
+    } finally {
+      loading.delete(userId);
+    }
+  })();
+  loading.set(userId, requestInProgress);
+}
+
+export function useReaderState() {
+  const { isLoaded, userId } = useAuth();
+  const key = isLoaded && userId ? userId : null;
+  const getSnapshot = useCallback(() => key ? snapshots.get(key) : undefined, [key]);
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot, serverSnapshot);
+
+  useEffect(() => {
+    if (!key) return;
+    const refresh = () => load(key);
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [key]);
+
+  const update = useCallback((command: ReaderCommand) => {
+    if (!key) return Promise.resolve(false);
+    const pending = (async () => {
+      try {
+        await writes.get(key);
+        await loading.get(key);
+        publish(key, await request(key, command));
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+    writes.set(key, pending);
+    void pending.then(() => { if (writes.get(key) === pending) writes.delete(key); });
+    return pending;
+  }, [key]);
+
+  return {
+    state: snapshot && snapshot !== unavailable ? snapshot.state : DEFAULT_READER_STATE,
+    available: Boolean(snapshot && snapshot !== unavailable),
+    isLoaded: isLoaded && (!key || snapshot !== undefined),
+    userId, update,
+  };
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { getPublishedArticle, listPublishedArticles } from "./article-repository";
+import { getEditorialArticleDetail, getPublishedArticle, listPublishedArticles, type EditorialSchema } from "./article-repository";
 
 const article = {
   editionId: "019a8cee-ff8f-7000-8000-000000000001",
@@ -16,6 +16,23 @@ const article = {
     { disciplineId: "discipline-1", slug: "arquitectura-de-software", name: "Arquitectura" },
   ],
   series: { seriesId: "series-1", slug: "fundamentos", name: "Fundamentos" },
+};
+
+const currentSchema: EditorialSchema = {
+  fields: new Set(["readIngMinutes", "discipline", "serie"]),
+  languages: ["es"],
+  locales: ["es_CO", "en"],
+  textSectionReady: false,
+  groupEditions: false,
+  codeCaption: "title",
+};
+
+const bilingualSchema: EditorialSchema = {
+  ...currentSchema,
+  fields: new Set(["readingMinutes", "disciplines", "serie", "group", "coverAsset", "coverAlt", "resources"]),
+  languages: ["es", "en"],
+  textSectionReady: true,
+  groupEditions: true,
 };
 
 describe("article repository", () => {
@@ -68,5 +85,43 @@ describe("article repository", () => {
   it("returns null for an unpublished or missing edition", async () => {
     const execute = vi.fn().mockResolvedValue({ articleEdition: null });
     await expect(getPublishedArticle("es", "ausente", execute)).resolves.toBeNull();
+  });
+
+  it("reads the current Hygraph model without querying fields that do not exist", async () => {
+    const execute = vi.fn().mockResolvedValue({
+      articleEditions: [{ ...article, discipline: article.disciplines[0] }],
+      articleEditionsConnection: { aggregate: { count: 1 } },
+    });
+
+    await listPublishedArticles({ locale: "es", page: 1, limit: 12, discipline: "software-architecture" }, execute, currentSchema);
+    const [query, variables] = execute.mock.calls[0];
+    expect(query).toContain("readingMinutes: readIngMinutes");
+    expect(query).toContain("locales: [es_CO]");
+    expect(query).not.toContain("coverAlt");
+    expect(variables.where).toEqual({ language: "es", discipline: { slug: "software-architecture" } });
+    execute.mockClear();
+    await expect(listPublishedArticles({ locale: "en", page: 1, limit: 12 }, execute, currentSchema)).resolves.toMatchObject({ items: [] });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("resolves the published alternate slug and ignores a missing translation", async () => {
+    const raw = { ...article, language: "es", bodyBlocks: [{ id: "b1", __typename: "TextSection", heading: "Introducción" }] };
+    const execute = vi.fn().mockResolvedValueOnce({
+      articleEdition: { ...raw, group: { editions: [{ slug: "architectural-decisions", language: "en" }] } },
+    }).mockResolvedValueOnce({ articleEdition: { ...raw, group: { editions: [] } } });
+    const result = await getEditorialArticleDetail("es", raw.slug, execute, bilingualSchema);
+    expect(result).toMatchObject({ translationSlug: "architectural-decisions", bodyBlocks: [{ heading: "Introducción" }] });
+    expect(execute.mock.calls[0][0]).toContain("stage: PUBLISHED");
+    expect(execute.mock.calls[0][0]).toContain("where: { language: en }");
+    await expect(getEditorialArticleDetail("es", raw.slug, execute, bilingualSchema)).resolves.toMatchObject({ translationSlug: null });
+  });
+
+  it("requests drafts only for the preview call and rejects mismatched locales", async () => {
+    const execute = vi.fn().mockResolvedValue({ articleEdition: { ...article, language: "es" } });
+    await expect(getEditorialArticleDetail("en", article.slug, execute, bilingualSchema)).resolves.toBeNull();
+    await expect(getEditorialArticleDetail("es", article.slug, execute, bilingualSchema, "DRAFT")).resolves.toMatchObject({ translationSlug: null });
+    expect(execute.mock.calls[0][0]).toContain("stage: PUBLISHED");
+    expect(execute.mock.calls[1][0]).toContain("stage: DRAFT");
+    expect(execute.mock.calls[1][0]).not.toContain("group {");
   });
 });

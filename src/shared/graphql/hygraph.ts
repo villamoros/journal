@@ -1,5 +1,6 @@
 import "server-only";
 
+import { unstable_rethrow } from "next/navigation";
 import { readServerEnv } from "@/shared/config/env";
 
 type GraphqlEnvelope<T> = {
@@ -20,15 +21,24 @@ export class HygraphRequestError extends Error {
 export async function executeHygraphQuery<T>(
   query: string,
   variables: Record<string, unknown>,
+  options?: { revalidate?: number; preview?: boolean; studio?: boolean },
 ): Promise<T> {
   const env = readServerEnv();
   if (!env.HYGRAPH_CONTENT_API_URL) {
     throw new HygraphRequestError("Hygraph content endpoint is not configured", "configuration");
   }
+  if (options?.preview && !env.HYGRAPH_PREVIEW_API_TOKEN) {
+    throw new HygraphRequestError("Hygraph draft access is not configured", "configuration");
+  }
+  if (options?.studio && !env.HYGRAPH_STUDIO_API_TOKEN) {
+    throw new HygraphRequestError("Hygraph Studio access is not configured", "configuration");
+  }
 
   const headers = new Headers({ "content-type": "application/json" });
-  if (env.HYGRAPH_CONTENT_API_TOKEN) {
-    headers.set("authorization", `Bearer ${env.HYGRAPH_CONTENT_API_TOKEN}`);
+  const token = options?.studio ? env.HYGRAPH_STUDIO_API_TOKEN
+    : options?.preview ? env.HYGRAPH_PREVIEW_API_TOKEN : env.HYGRAPH_CONTENT_API_TOKEN;
+  if (token) {
+    headers.set("authorization", `Bearer ${token}`);
   }
 
   let response: Response;
@@ -37,9 +47,11 @@ export async function executeHygraphQuery<T>(
       method: "POST",
       headers,
       body: JSON.stringify({ query, variables }),
-      cache: "no-store",
+      ...(options?.revalidate && !options.preview && !options.studio ? { next: { revalidate: options.revalidate } } : { cache: "no-store" }),
+      signal: AbortSignal.timeout(8000),
     });
-  } catch {
+  } catch (error) {
+    unstable_rethrow(error);
     throw new HygraphRequestError("Hygraph could not be reached", "network");
   }
 

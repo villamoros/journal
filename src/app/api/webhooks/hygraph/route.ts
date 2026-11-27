@@ -5,7 +5,7 @@ import { parseHygraphEvent } from "@/modules/editorial/webhooks/hygraph-event";
 import { readServerEnv } from "@/shared/config/env";
 import { logger } from "@/shared/observability/logger";
 import { verifyHygraphWebhookSignature } from "@/shared/security/hygraph-webhook";
-import { getSupabaseAdminClient } from "@/shared/supabase/admin";
+import { postgres } from "@/shared/db/postgres";
 
 export async function POST(request: Request): Promise<Response> {
   const requestId = randomUUID();
@@ -31,22 +31,13 @@ export async function POST(request: Request): Promise<Response> {
 
   try {
     const event = parseHygraphEvent(rawBody, signatureHeader!);
-    const supabase = getSupabaseAdminClient();
-    const { error } = await supabase.from("webhook_events").insert({
-      provider: "hygraph",
-      idempotency_key: event.idempotencyKey,
-      event_type: event.eventType,
-      metadata: event.metadata,
-      status: "received",
-    });
-
-    if (error?.code === "23505") {
+    const result = await postgres().query(`
+      INSERT INTO webhook_events (provider, idempotency_key, event_type, metadata)
+      VALUES ('hygraph', $1, $2, $3) ON CONFLICT DO NOTHING
+    `, [event.idempotencyKey, event.eventType, JSON.stringify(event.metadata)]);
+    if (!result.rowCount) {
       logger.info({ requestId, operation: "hygraph.webhook", duplicate: true });
       return Response.json({ accepted: true, duplicate: true, requestId }, { status: 200 });
-    }
-
-    if (error) {
-      throw error;
     }
 
     logger.info({ requestId, operation: "hygraph.webhook", accepted: true });

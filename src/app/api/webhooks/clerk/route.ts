@@ -7,7 +7,7 @@ import { ZodError } from "zod";
 import { buildClerkProfileCommand } from "@/modules/identity/webhooks/clerk-profile-event";
 import { getClerkWebhookSigningSecret } from "@/shared/config/env";
 import { logger } from "@/shared/observability/logger";
-import { getSupabaseAdminClient } from "@/shared/supabase/admin";
+import { applyClerkProfileEvent } from "@/modules/identity/webhooks/profile-repository";
 
 export async function POST(request: NextRequest): Promise<Response> {
   const requestId = randomUUID();
@@ -44,21 +44,7 @@ export async function POST(request: NextRequest): Promise<Response> {
       return Response.json({ accepted: true, ignored: true, requestId }, { status: 200 });
     }
 
-    const { data, error } = await getSupabaseAdminClient().rpc("apply_clerk_profile_event", {
-      p_event_id: command.eventId,
-      p_event_type: command.eventType,
-      p_event_timestamp_ms: command.eventTimestampMs,
-      p_clerk_user_id: command.clerkUserId,
-      p_profile_id: command.profileId,
-      p_display_name: command.displayName,
-      p_avatar_url: command.avatarUrl,
-      p_source_updated_at_ms: command.sourceUpdatedAtMs,
-      p_deleted: command.deleted,
-    });
-
-    if (error) {
-      throw error;
-    }
+    const data = await applyClerkProfileEvent(command);
 
     logger.info({ requestId, operation: "clerk.webhook", outcome: data });
     return Response.json({ accepted: true, outcome: data, requestId }, { status: 200 });
