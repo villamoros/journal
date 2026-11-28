@@ -1,13 +1,20 @@
 # Auditoría del sitio público de Villamoros Journal
 
-27 de noviembre de 2026 · Alcance: visitante, lector registrado y obligaciones de privacidad del blog.
+28 de noviembre de 2026 · Alcance: visitante, lector registrado y obligaciones de privacidad del blog.
+
+## Verificación en journal.villamoros.tech
+
+- Se revisó la portada en escritorio y Series a 390 px en móvil. Se recorrieron el archivo, el buscador del encabezado, Disciplinas, Comunidad y las seis páginas legales. El subdominio respondió por HTTPS, el sitemap apuntó al dominio nuevo y Neon reportó el esquema operativo.
+- Se aceptó el almacenamiento funcional, se cambió el tema y se comprobó que volver a «Sólo esenciales» eliminó la copia del navegador. La decisión se conservó al recargar.
+- Se completó el registro con una cuenta de prueba de Clerk. Se comprobó el retorno al destino en inglés, la API del lector, Biblioteca, Progreso, Comentarios y Preferencias. Visitante y lector recibieron la pantalla de página no encontrada al intentar ver el registro de privacidad. La vista con sesión de propietario queda por verificar.
+- El despliegue público confirmó el modo de desarrollo de Clerk. En Hygraph se verificaron cero ediciones y cero series publicadas para ambos idiomas. La introspección de `TextSection` confirmó que faltan `anchorId`, `heading`, `headingLevel` y `content`.
 
 ## Experiencia y deuda técnica
 
 | Prioridad | Recorrido | Hallazgo y criterio de cierre |
 | --- | --- | --- |
-| P0 | Visitante · Archivo, artículo y Series | Hygraph respondió para español e inglés. Hay disciplinas pero la consulta pública devuelve cero ediciones y cero series. Publicar un artículo con cuerpo completo y una serie con capítulos reales. Verificar publicación, navegación, búsqueda, fecha, recursos y actualización del sitemap. Para verificar la rotación real de portada hacen falta dos ediciones publicadas en el mismo idioma. |
-| P0 | Lector · Acceso y privacidad | Los formularios de la cuenta pasan por autorización versionada. Las pruebas cubren vinculación del comprobante, permisos y aislamiento de datos. El dominio responde con un intercambio de sesión de desarrollo de Clerk. Confirmar y completar la configuración de una instancia de producción en el subdominio. Probar con una cuenta de lector y otra de propietario, incluyendo el registro, el retorno tras autenticación, la sesión nueva y la consulta de comprobantes en Studio. |
+| P0 | Visitante · Archivo, artículo y Series | Completar los cuatro campos de `TextSection` en Hygraph, publicar un artículo con cuerpo completo y una serie con capítulos reales. Verificar publicación, navegación, búsqueda, fecha, recursos y actualización del sitemap. Para verificar la rotación real de portada hacen falta dos ediciones publicadas en el mismo idioma. |
+| P0 | Lector · Acceso y privacidad | Pasar Clerk a una instancia de producción en el subdominio y comprobar registro, retorno tras autenticación, migración de usuarios y acceso del propietario al registro. El comprobante, permisos y aislamiento de datos tienen pruebas automatizadas. [Guía de producción de Clerk](https://clerk.com/docs/guides/development/deployment/production) |
 | P1 | Visitante · Series | Se añadió una vista propia con portada, destacado, tarjetas y un estado estable mientras se publica contenido. Cada serie enlaza al archivo filtrado. Falta una ruta pública por serie con sus volúmenes, partes y capítulos en orden, navegación al siguiente capítulo y continuación de lectura. |
 | P1 | Lector · Lectura y comunidad | La biblioteca, el avance, las preferencias y el historial usan PostgreSQL. La comunidad tiene lectura pública y escritura con sesión y autorización. Ejecutar un recorrido con artículos reales desde guardar hasta retomar en otro dispositivo, y desde publicar hasta recibir y moderar una respuesta. Verificar en la interfaz la recuperación tras un fallo de sincronización. |
 | P1 | Visitante · Descubrimiento e idiomas | El buscador del encabezado conduce al filtro del archivo. La interfaz pública y las páginas legales tienen versiones ES y EN. Para cerrar la internacionalización, comprobar el registro de Clerk y todos los estados de error en ambos idiomas. Completar las traducciones de las ediciones en Hygraph y verificar enlaces entre ediciones equivalentes y metadatos de los listados. |
