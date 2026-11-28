@@ -44,7 +44,7 @@ The [CI workflow](.github/workflows/ci.yml) runs on pushes and pull requests onc
 ## Journal Studio
 
 - Set `HYGRAPH_STUDIO_API_TOKEN` locally to a server-only Hygraph **Content API** token with read access to both stages and related editorial models, plus create, update, delete, publish and unpublish permissions for `ArticleEdition`. The site keeps using the public credential for published content. Studio can use its own token for previews when the dedicated preview token is absent.
-- Editorial lists and searches editions, creates drafts, and saves metadata and plain summaries with revision checks. Recover pending changes from the same browser tab. Edit rich summaries and body blocks in Hygraph. Publishing or withdrawing a draft requires confirmation of its language and route.
+- Editorial lists and searches editions, creates drafts, and saves metadata, plain summaries and text sections. Recover pending changes from the same browser tab. In Hygraph, add the optional fields `anchorId` and `heading` as Single line text, `headingLevel` as Integer, and `content` as Rich Text to the existing `TextSection` component. Studio keeps text in the current tab until these fields are available, then saves it to Hygraph. Rich summaries and advanced blocks remain editable in Hygraph. Publishing or withdrawing a draft requires confirmation of its language and route.
 - Open **Editorial → Nuevo artículo** to create a draft. Use **Editar** on a row to open its editor. **Eliminar edición** permanently deletes the selected language edition after slug confirmation. It is distinct from withdrawing an edition while retaining its draft.
 - Biblioteca and Calendario read published data. Editing series order and scheduling future publications are pending. Complete the Hygraph language enum and body schema before testing the full editorial workflow in both languages.
 - Lectores reads the Clerk directory. Analítica shows account and catalog totals plus visible community activity from PostgreSQL. Newsletter lists recent Brevo campaigns when the configured key has access.
@@ -54,7 +54,9 @@ The [CI workflow](.github/workflows/ci.yml) runs on pushes and pull requests onc
 
 Sign in with Clerk and use the profile menu to open the library, reading progress, comments or preferences. To test with published content, save an article, open the library, and continue from a saved checkpoint. Automatic reading progress is opt-in under Preferences. Manual completion is available at the end of the article.
 
-Saved articles, progress and reading preferences sync through PostgreSQL by Clerk account. On the first access from a browser with existing saved data, the app imports that snapshot if the account has no server data yet. Existing server data takes priority. The device theme cache supplies the initial appearance before the account loads, and Studio keeps an emergency copy of unsaved edits for the current tab.
+Saved articles, progress and reading preferences sync through PostgreSQL by Clerk account after the reader authorizes processing. On the first access from a browser with existing saved data, the app imports that snapshot if the account has no server data yet. Existing server data takes priority. The optional device theme cache requires consent, and Studio keeps an emergency copy of unsaved edits for the current tab.
+
+The public footer links to the terms, data protection policy and cookie preferences in Spanish and English. The owner can open **Registro de privacidad** in Studio to inspect consent receipts. Change the version in `src/modules/privacy/contracts.ts` when updating the authorization requirements and policy effective date.
 
 ## Community and moderation
 
@@ -73,4 +75,5 @@ Community data uses the same PostgreSQL database as Studio. Stop writes from the
 4. Verify `databaseReady: true` at `/api/health`, then sign in and test a reader write, a community post and a Studio draft against the Preview database.
 
 Start with the [operational handoff](docs/fase-0/README.md#handoff-operativo) for current status, open decisions, and the next editorial increment. Architecture and product decisions live in [`docs/fase-0/`](docs/fase-0/README.md).
+See the [public Journal audit](docs/auditoria-journal-publico.md) for the remaining reader and privacy work.
 # journal

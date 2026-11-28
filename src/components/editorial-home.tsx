@@ -7,6 +7,7 @@ import { loadEditorialFeed } from "@/modules/editorial/articles/article-service"
 import { loadEditorialCatalog } from "@/modules/editorial/articles/editorial-catalog";
 import { HomeHeader } from "./home-header";
 import { ArrowRight, ArrowUpRight } from "./icons";
+import { FeaturedCarousel } from "./featured-carousel";
 
 export async function EditorialHome({ locale }: { locale: ArticleLocale }) {
   await connection();
@@ -14,7 +15,6 @@ export async function EditorialHome({ locale }: { locale: ArticleLocale }) {
   const prefix = `/${locale}`;
   const [feed, catalog] = await Promise.all([loadEditorialFeed(locale, 3), loadEditorialCatalog(locale)]);
   const articles = feed.status === "ready" ? feed.data.items : [];
-  const latest = articles[0];
   const paths = es
     ? [["articulos", "Artículos recientes", "Últimas publicaciones del Journal."], ["series", "Series académicas", "Colecciones de lectura progresiva."], ["comunidad", "Comunidad", "Discusión e ideas compartidas."]]
     : [["articulos", "Recent articles", "Latest Journal publications."], ["series", "Academic series", "Progressive reading collections."], ["comunidad", "Community", "Shared discussion and ideas."]];
@@ -23,16 +23,12 @@ export async function EditorialHome({ locale }: { locale: ArticleLocale }) {
     <main lang={locale}>
       <section className="hero page-shell" aria-labelledby="hero-title">
         <div className="hero-copy">
-          <h1 id="hero-title">{es ? "Ideas, sistemas y decisiones que construyen" : "Ideas, systems and decisions that build"} <em>software.</em></h1>
-          <p>{es ? "Ensayos, fundamentos y experiencias sobre ingeniería de software, arquitectura de sistemas, inteligencia artificial y pensamiento tecnológico." : "Essays and practical experience in software engineering, systems architecture, artificial intelligence and technology."}</p>
+          <div className="eyebrow"><span />Villamoros Journal</div>
+          <h1 id="hero-title">{es ? "Cómo decidimos al construir" : "How we make decisions when building"} <em>software.</em></h1>
+          <p>{es ? "Escribo sobre arquitectura, ingeniería e inteligencia artificial a partir de problemas concretos. Qué opciones teníamos, qué pesó en la decisión y qué aprendimos al llevarla a producción." : "I write about architecture, engineering and AI through concrete problems. What options we had, what shaped the decision and what we learned in production."}</p>
           <div className="hero-actions"><Link href={`${prefix}/articulos`} className="button primary">{es ? "Explorar artículos" : "Explore articles"} <ArrowUpRight /></Link></div>
         </div>
-        <div className="hero-visual">
-          <div className="hero-frame"><Image src={latest?.cover?.url ?? "/images/editorial/coastal-cliffs.png"} alt={latest?.cover?.alt ?? ""} fill sizes="(max-width: 900px) 100vw, 48vw" unoptimized={Boolean(latest?.cover)} /></div>
-          {latest ? <Link href={`${prefix}/articulos/${latest.slug}`} className="featured-note">
-            <b /><small>{es ? "Publicación reciente" : "Recent publication"}</small><h2>{latest.title}</h2><strong>{es ? "Leer artículo" : "Read article"} <ArrowUpRight /></strong>
-          </Link> : null}
-        </div>
+        <FeaturedCarousel locale={locale} slides={articles.map(({ slug, title, cover }) => ({ slug, title, cover }))} />
       </section>
       <nav className="pathways page-shell" aria-label={es ? "Explorar el Journal" : "Explore the Journal"}>
         {paths.map(([path, label, description], index) => <Link href={`${prefix}/${path}`} key={path}><em>0{index + 1} /</em><span><strong>{label}</strong><small>{description}</small></span></Link>)}
@@ -62,6 +58,5 @@ export async function EditorialHome({ locale }: { locale: ArticleLocale }) {
         </div>
       </section>
     </main>
-    <footer className="site-footer page-shell"><span>© {new Date().getFullYear()} Villamoros Journal</span><span>{es ? "Ideas, sistemas y tecnología." : "Ideas, systems and technology."}</span></footer>
   </>;
 }

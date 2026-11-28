@@ -7,10 +7,12 @@ const mocks = vi.hoisted(() => ({
   currentUser: vi.fn(),
   repository: vi.fn(),
   editorial: vi.fn(),
+  authorized: vi.fn(),
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("@clerk/nextjs/server", () => ({ auth: mocks.auth, currentUser: mocks.currentUser }));
 vi.mock("@/modules/community/database", () => ({ communityRepository: mocks.repository }));
+vi.mock("@/modules/privacy/session", () => ({ accountPrivacyAuthorized: mocks.authorized }));
 vi.mock("@/modules/editorial/articles/article-service", () => ({ loadEditorialDetail: mocks.editorial }));
 
 import { GET, POST } from "./route";
@@ -32,6 +34,7 @@ describe.skipIf(!hasTestPostgres)("community route", () => {
   beforeEach(async () => {
     fixture = await testPostgres();
     mocks.repository.mockReturnValue(createCommunityRepository(fixture.db));
+    mocks.authorized.mockResolvedValue(true);
     vi.stubEnv("OWNER_CLERK_USER_ID", "owner");
   });
   afterEach(async () => {
@@ -46,6 +49,8 @@ describe.skipIf(!hasTestPostgres)("community route", () => {
     expect((await post(entry)).status).toBe(401);
     signIn("author");
     expect((await post(entry, "https://other.example.test")).status).toBe(403);
+    mocks.authorized.mockResolvedValueOnce(false);
+    expect((await post(entry)).status).toBe(428);
     const created = await post(entry);
     expect(created.status).toBe(201);
     const { id } = await created.json();

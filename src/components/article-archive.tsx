@@ -33,7 +33,7 @@ export async function ArticleArchive({ locale, params }: { locale: ArticleLocale
   return (
     <div>
       <form className="archive-controls editorial-controls" action={path}>
-        <label className="archive-search"><Search /><span className="sr-only">{labels.search}</span><input name="q" defaultValue={input.q} placeholder={labels.search} maxLength={100} /></label>
+        <label className="archive-search"><Search /><span className="sr-only">{labels.search}</span><input id="buscar" name="q" defaultValue={input.q} placeholder={labels.search} maxLength={100} /></label>
         {input.discipline ? <input type="hidden" name="discipline" value={input.discipline} /> : null}
         {input.series ? <input type="hidden" name="series" value={input.series} /> : null}
         <label><span className="sr-only">{labels.type}</span><select name="type" defaultValue={input.type ?? ""}><option value="">{labels.type} · {labels.all}</option>{["article", "essay", "guide", "caseStudy"].map((type, index) => <option value={type} key={type}>{labels.formats[index]}</option>)}</select></label>

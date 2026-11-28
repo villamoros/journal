@@ -2,7 +2,7 @@ import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
 
 import type { GraphqlExecutor } from "@/modules/editorial/articles/article-repository";
-import { draftEdition, draftListItem, studioId, StudioError, type StudioCommand } from "./contracts";
+import { draftEdition, draftListItem, studioId, studioSection, StudioError, type DraftEdition, type StudioCommand, type StudioSection } from "./contracts";
 
 const listFields = "id slug language title updatedAt publishedAt";
 const fieldNames = z.array(z.object({ name: z.string() }));
@@ -22,6 +22,38 @@ export function plainSummary(raw: unknown): string | null {
   return lines.join("\n");
 }
 
+function paragraphs(text: string) {
+  return { children: text.split(/\r?\n/).map((line) => ({ type: "paragraph", children: [{ text: line }] })) };
+}
+
+export function editableTextSection(block: DraftEdition["bodyBlocks"][number]): StudioSection | null {
+  if (block.__typename !== "TextSection") return null;
+  const text = block.content ? plainSummary(block.content.raw) : "";
+  return studioSection.safeParse({
+    anchorId: block.anchorId, heading: block.heading ?? "", headingLevel: block.headingLevel ?? 2, text,
+  }).data ?? null;
+}
+
+function bodyChanges(draft: DraftEdition, sections: StudioSection[]) {
+  const create = [];
+  const update = [];
+  for (const section of sections) {
+    const matches = draft.bodyBlocks.filter((block) => block.anchorId === section.anchorId);
+    const current = matches[0];
+    if (!section.text.trim()) throw new StudioError(422, "section_empty");
+    const data = { heading: section.heading.trim(), headingLevel: section.headingLevel, content: paragraphs(section.text.trim()) };
+    if (current) {
+      if (matches.length !== 1 || !editableTextSection(current)) throw new StudioError(409, "section_read_only");
+      update.push({ TextSection: { where: { id: current.id }, data } });
+    } else {
+      if (!/^section-[a-f0-9-]{36}$/.test(section.anchorId)) throw new StudioError(409, "section_read_only");
+      create.push({ TextSection: { data: { anchorId: section.anchorId, ...data } } });
+    }
+  }
+  if (draft.bodyBlocks.length + create.length > 50) throw new StudioError(422, "section_limit");
+  return { ...(create.length && { create }), ...(update.length && { update }) };
+}
+
 export function createStudioRepository(execute: GraphqlExecutor) {
   async function list({ stage, page, search, publishedRange }: {
     stage: "DRAFT" | "PUBLISHED"; page: number; search: string; publishedRange?: { start: string; end: string };
@@ -39,11 +71,26 @@ export function createStudioRepository(execute: GraphqlExecutor) {
     return { entries: data.articleEditions, total: data.articleEditionsConnection.aggregate.count, pageSize };
   }
 
-  async function get(id: string) {
+  async function bodyReady() {
+    const shape = z.object({
+      section: z.object({ fields: fieldNames }).nullable(),
+      create: z.object({ inputFields: fieldNames }).nullable(),
+    }).parse(await execute(`query StudioBodySchema {
+      section: __type(name: "TextSection") { fields { name } }
+      create: __type(name: "TextSectionCreateInput") { inputFields { name } }
+    }`, {}));
+    return ["anchorId", "heading", "headingLevel", "content"].every((field) =>
+      shape.section?.fields.some(({ name }) => name === field) && shape.create?.inputFields.some(({ name }) => name === field));
+  }
+
+  async function get(id: string, includeText = false) {
     return z.object({ articleEdition: draftEdition.nullable() }).parse(await execute(`query StudioEdition($id: ID!) {
       articleEdition(where: { id: $id }, stage: DRAFT) {
         ${listFields} routeKey dek excerpt seoTitle seoDescription summary { raw }
-        bodyBlocks { __typename ... on TextSection { id } ... on FigureBlock { id } ... on CalloutBlock { id } ... on CodeBlock { id } ... on QuoteBlock { id } ... on TableBlock { id } }
+        bodyBlocks {
+          __typename ... on TextSection { id ${includeText ? "anchorId heading headingLevel content { raw }" : ""} }
+          ... on FigureBlock { id } ... on CalloutBlock { id } ... on CodeBlock { id } ... on QuoteBlock { id } ... on TableBlock { id }
+        }
         published: documentInStages(stages: [PUBLISHED], includeCurrent: false) { updatedAt publishedAt }
       }
     }`, { id })).articleEdition;
@@ -78,7 +125,9 @@ export function createStudioRepository(execute: GraphqlExecutor) {
   }
 
   async function mutate(input: Exclude<StudioCommand, { action: "create" }>) {
-    const draft = await get(input.id);
+    const sections = input.action === "save" ? input.sections : undefined;
+    if (sections?.length && !await bodyReady()) throw new StudioError(422, "body_schema_unavailable");
+    const draft = await get(input.id, Boolean(sections?.length));
     if (!draft) throw new StudioError(404, "draft_missing");
     const expected = input.action === "unpublish" ? draft.published[0]?.updatedAt : draft.updatedAt;
     if (expected !== input.revision) throw new StudioError(409, "revision_conflict");
@@ -90,7 +139,15 @@ export function createStudioRepository(execute: GraphqlExecutor) {
       };
       if (input.summary !== undefined) {
         if (draft.summary && plainSummary(draft.summary.raw) === null) throw new StudioError(422, "formatted_summary");
-        data.summary = input.summary ? { children: input.summary.split("\n").map((text) => ({ type: "paragraph", children: [{ text }] })) } : null;
+        data.summary = input.summary ? paragraphs(input.summary) : null;
+      }
+      if (sections?.length) {
+        data.bodyBlocks = bodyChanges(draft, sections);
+        const result = z.object({ result: z.object({ id: studioId, updatedAt: z.iso.datetime({ offset: true }) }) })
+          .parse(await execute(`mutation StudioSaveBody($id: ID!, $data: ArticleEditionUpdateInput!) {
+            result: updateArticleEdition(where: { id: $id }, data: $data) { id updatedAt }
+          }`, { id: input.id, data })).result;
+        return result.updatedAt;
       }
       const result = mutationResult.parse(await execute(`mutation StudioSave($where: ArticleEditionManyWhereInput!, $data: ArticleEditionUpdateManyInput!) {
         result: updateManyArticleEditionsConnection(where: $where, first: 1, data: $data) { edges { node { id updatedAt } } }
@@ -142,5 +199,5 @@ export function createStudioRepository(execute: GraphqlExecutor) {
     }`, {}));
   }
 
-  return { list, get, create, mutate, library };
+  return { list, get, create, mutate, library, bodyReady };
 }

@@ -4,6 +4,7 @@ import { assertSameOrigin, readCommunityJson } from "@/modules/community/http";
 import { CommunityError } from "@/modules/community/repository";
 import { createReaderRepository } from "@/modules/reader/postgres";
 import { readerCommand } from "@/modules/reader/state";
+import { accountPrivacyAuthorized } from "@/modules/privacy/session";
 import { postgres } from "@/shared/db/postgres";
 
 export const runtime = "nodejs";
@@ -16,6 +17,7 @@ async function requestUser(request: Request) {
   const { userId } = await auth();
   if (!userId) throw new CommunityError(401, "sign_in_required");
   if (request.headers.get("x-journal-reader") !== userId) throw new CommunityError(403, "reader_mismatch");
+  if (!await accountPrivacyAuthorized(userId)) throw new CommunityError(428, "privacy_authorization_required");
   return userId;
 }
 

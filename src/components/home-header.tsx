@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { readerRoutes, type ReaderSection } from "@/modules/reader/state";
-import { Book, Chart, ChevronDown, Comment, LogOut, Menu, Search, Settings, Sun } from "./icons";
+import { Book, Chart, ChevronDown, Comment, Layers, LogOut, Menu, Search, Settings, Sun } from "./icons";
 import { useTheme } from "./theme-provider";
 
 const labels = {
@@ -33,10 +33,13 @@ export function HomeHeader({ articleAlternate }: { articleAlternate?: string | n
   const navigation = [["01", copy.home, prefix], ["02", copy.articles, `${prefix}/articulos`], ["03", copy.disciplines, `${prefix}/disciplinas`], ["04", copy.series, `${prefix}/series`], ["05", copy.community, `${prefix}/comunidad`]] as const;
   const accountLinks = { library: Book, progress: Chart, comments: Comment, preferences: Settings };
   const [profileOpen, setProfileOpen] = useState(false);
+  const [studioOwner, setStudioOwner] = useState<string | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
+  const profileButtonRef = useRef<HTMLButtonElement>(null);
   const { toggleTheme, resolvedTheme } = useTheme();
   const { user, isLoaded, isSignedIn } = useUser();
+  const userId = user?.id;
   const { signOut } = useClerk();
   const alternateLanguage = locale === "es" ? "en" : "es";
   const languageHref = articleAlternate === undefined ? switchLocale(pathname, locale) : articleAlternate;
@@ -49,23 +52,47 @@ export function HomeHeader({ articleAlternate }: { articleAlternate?: string | n
     return () => document.removeEventListener("mousedown", closeProfile);
   }, [locale]);
 
+  useEffect(() => {
+    if (!userId) return;
+    const request = new AbortController();
+    async function loadAccess(id: string) {
+      try {
+        const result = await fetch("/api/account", { cache: "no-store", signal: request.signal });
+        const access = result.ok ? await result.json() : null;
+        if (!request.signal.aborted) setStudioOwner(access?.studio === true ? id : null);
+      } catch {
+        if (!request.signal.aborted) setStudioOwner(null);
+      }
+    }
+    void loadAccess(userId);
+    return () => request.abort();
+  }, [userId]);
+
   return (
     <header className="site-header">
       <div className="header-inner">
         <Link href={prefix} className="brand" aria-label="Villamoros Journal, home"><span className="brand-mark"><i>JV</i><b /></span><span className="brand-copy"><strong>Villamoros Journal</strong><small>Engineering · Systems · Technology</small></span></Link>
         <nav className="desktop-nav" aria-label={copy.nav}>{navigation.map(([number, label, href]) => <Link className={pathname === href || (href !== prefix && pathname.startsWith(href)) ? "active" : ""} href={href} key={href}><span>{number}</span>{label}</Link>)}</nav>
         <div className="header-actions">
-          <button className="icon-button" type="button" aria-label={copy.search}><Search /></button>
+          <Link className="icon-button" href={`${prefix}/articulos#buscar`} aria-label={copy.search}><Search /></Link>
           {languageHref ? <Link className="language-button" href={languageHref} hrefLang={alternateLanguage} aria-label={alternateLanguage === "en" ? "Read in English" : "Leer en español"}>{locale.toUpperCase()} <ChevronDown /></Link> : null}
           <button className="icon-button theme-button" type="button" aria-label={`${copy.theme}: ${resolvedTheme}`} aria-pressed={resolvedTheme === "dark"} onClick={toggleTheme}><Sun /></button>
-          <div className="profile-control" ref={profileRef}>
-            <button className="avatar-button" type="button" aria-label={copy.profile} aria-expanded={profileOpen} onClick={() => setProfileOpen((value) => !value)}><span>{isLoaded && isSignedIn ? initials : "JV"}</span><b /></button>
-            {profileOpen ? <div className="profile-menu">
+          <div className="profile-control" ref={profileRef} onKeyDown={(event) => {
+            if (event.key === "Escape" && profileOpen) {
+              setProfileOpen(false);
+              profileButtonRef.current?.focus();
+            }
+          }}>
+            <button className="avatar-button" ref={profileButtonRef} type="button" aria-label={copy.profile} aria-expanded={profileOpen} aria-controls={profileOpen ? "header-account-links" : undefined} onClick={() => setProfileOpen((value) => !value)}><span>{isLoaded && isSignedIn ? initials : "JV"}</span><b /></button>
+            {profileOpen ? <div className="profile-menu" id="header-account-links">
               {isLoaded && isSignedIn ? <>
                 <div className="profile-summary">
                   <span className="avatar-large" aria-hidden="true">{initials}</span>
                   <div><strong>{user.fullName || user.username || (locale === "es" ? "Mi cuenta" : "My account")}</strong>{user.username ? <small>@{user.username}</small> : null}</div>
                 </div>
+                {studioOwner && studioOwner === userId && <Link className="profile-studio-link" href="/admin" prefetch={false} onClick={() => setProfileOpen(false)}>
+                  <Layers aria-hidden="true" /><span><strong>Journal Studio</strong><small>{locale === "es" ? "Panel de administración" : "Admin dashboard"}</small></span>
+                </Link>}
                 {(Object.keys(accountLinks) as ReaderSection[]).map((key) => {
                   const Icon = accountLinks[key];
                   return <Link key={key} href={readerRoutes[locale][key]} onClick={() => setProfileOpen(false)}><Icon />{copy[key]}</Link>;
@@ -79,6 +106,7 @@ export function HomeHeader({ articleAlternate }: { articleAlternate?: string | n
       </div>
       {mobileOpen ? <nav className="mobile-nav" aria-label={copy.nav}>
         {navigation.map(([number, label, href]) => <Link className={pathname === href || (href !== prefix && pathname.startsWith(href)) ? "active" : ""} href={href} key={href} onClick={() => setMobileOpen(false)}><span>{number}</span>{label}</Link>)}
+        <Link href={`${prefix}/articulos#buscar`} onClick={() => setMobileOpen(false)}>{copy.search}</Link>
         {languageHref ? <Link href={languageHref} hrefLang={alternateLanguage} onClick={() => setMobileOpen(false)}>{alternateLanguage === "en" ? "English" : "Español"}</Link> : null}
         <button className="button secondary" type="button" aria-pressed={resolvedTheme === "dark"} onClick={toggleTheme}>{copy.theme}</button>
       </nav> : null}

@@ -3,9 +3,10 @@ import { hasTestPostgres, testPostgres } from "@/shared/db/test-postgres";
 import { applyClerkProfileEvent } from "@/modules/identity/webhooks/profile-repository";
 import { DEFAULT_READER_STATE } from "@/modules/reader/state";
 
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), database: vi.fn() }));
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), database: vi.fn(), authorized: vi.fn().mockResolvedValue(true) }));
 vi.mock("server-only", () => ({}));
 vi.mock("@clerk/nextjs/server", () => ({ auth: mocks.auth }));
+vi.mock("@/modules/privacy/session", () => ({ accountPrivacyAuthorized: mocks.authorized }));
 vi.mock("@/shared/db/postgres", async (original) => ({
   ...await original<typeof import("@/shared/db/postgres")>(), postgres: mocks.database,
 }));
@@ -29,6 +30,14 @@ function post(userId: string, command: unknown, source = origin) {
     body: JSON.stringify(command),
   }));
 }
+
+it("requires authorization before reading account state", async () => {
+  mocks.auth.mockResolvedValue({ userId: "reader-a" });
+  mocks.authorized.mockResolvedValueOnce(false);
+  const response = await get("reader-a");
+  expect(response.status).toBe(428);
+  expect(await response.json()).toMatchObject({ error: "privacy_authorization_required" });
+});
 
 it.skipIf(!hasTestPostgres)("isolates accounts, merges concurrent reading commands and imports local history only once", async () => {
   mocks.auth.mockResolvedValue({ userId: "reader-a" });

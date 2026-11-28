@@ -1,5 +1,5 @@
-import { SignIn } from "@clerk/nextjs";
+import { JournalAuth } from "@/components/journal-auth";
 
-export default function SignInPage() {
-  return <main className="auth-page"><SignIn routing="path" path="/sign-in" signUpUrl="/sign-up" fallbackRedirectUrl="/es/mi-espacio/biblioteca" /></main>;
+export default async function Page({ searchParams }: { searchParams: Promise<{ redirect_url?: string | string[] }> }) {
+  return <JournalAuth mode="sign-in" destination={(await searchParams).redirect_url} />;
 }

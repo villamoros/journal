@@ -6,7 +6,9 @@ import { DEFAULT_READER_STATE, parseReaderState, readerStorageKey, stateSchema, 
 
 type Snapshot = { state: ReaderState; revision: number };
 const unavailable = Symbol("reader unavailable");
-const snapshots = new Map<string, Snapshot | typeof unavailable>();
+const authorizationRequired = Symbol("reader privacy authorization required");
+type ReaderSnapshot = Snapshot | typeof unavailable | typeof authorizationRequired;
+const snapshots = new Map<string, ReaderSnapshot>();
 const loading = new Map<string, Promise<void>>();
 const writes = new Map<string, Promise<boolean>>();
 const listeners = new Set<() => void>();
@@ -17,9 +19,9 @@ function subscribe(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 
-function publish(userId: string, snapshot: Snapshot | typeof unavailable) {
+function publish(userId: string, snapshot: ReaderSnapshot) {
   const previous = snapshots.get(userId);
-  if (snapshot !== unavailable && previous && previous !== unavailable && previous.revision >= snapshot.revision) return;
+  if (typeof snapshot === "object" && typeof previous === "object" && previous.revision >= snapshot.revision) return;
   snapshots.set(userId, snapshot);
   for (const listener of listeners) listener();
 }
@@ -30,6 +32,7 @@ async function request(userId: string, command?: ReaderCommand): Promise<Snapsho
     headers, method: command ? "POST" : "GET", cache: "no-store",
     ...(command && { body: JSON.stringify(command), keepalive: command.action === "article" }),
   });
+  if (response.status === 428) throw authorizationRequired;
   if (!response.ok) throw new Error("Reader data unavailable");
   const data = await response.json();
   if (!Number.isSafeInteger(data.revision) || data.revision < 0) throw new Error("Invalid reader revision");
@@ -52,8 +55,9 @@ function load(userId: string) {
       const snapshot = await request(userId);
       const legacy = snapshot.revision === 0 ? legacyState(userId) : undefined;
       publish(userId, legacy ? await request(userId, { action: "import", state: legacy }) : snapshot);
-    } catch {
-      if (!snapshots.get(userId)) publish(userId, unavailable);
+    } catch (error) {
+      if (error === authorizationRequired) publish(userId, authorizationRequired);
+      else if (!snapshots.get(userId)) publish(userId, unavailable);
     } finally {
       loading.delete(userId);
     }
@@ -83,7 +87,8 @@ export function useReaderState() {
         await loading.get(key);
         publish(key, await request(key, command));
         return true;
-      } catch {
+      } catch (error) {
+        if (error === authorizationRequired) publish(key, authorizationRequired);
         return false;
       }
     })();
@@ -93,8 +98,9 @@ export function useReaderState() {
   }, [key]);
 
   return {
-    state: snapshot && snapshot !== unavailable ? snapshot.state : DEFAULT_READER_STATE,
-    available: Boolean(snapshot && snapshot !== unavailable),
+    state: typeof snapshot === "object" ? snapshot.state : DEFAULT_READER_STATE,
+    available: typeof snapshot === "object",
+    authorizationRequired: snapshot === authorizationRequired,
     isLoaded: isLoaded && (!key || snapshot !== undefined),
     userId, update,
   };

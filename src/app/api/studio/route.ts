@@ -7,6 +7,7 @@ import { CommunityError } from "@/modules/community/repository";
 import { AuthenticationRequiredError, OwnerAccessRequiredError, requireOwner } from "@/modules/identity/auth/owner";
 import { StudioError, studioCommand } from "@/modules/studio/contracts";
 import { studioRepository } from "@/modules/studio/service";
+import { postgres, transaction } from "@/shared/db/postgres";
 import { logger } from "@/shared/observability/logger";
 
 function respond(data: unknown, status = 200) {
@@ -17,7 +18,7 @@ export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
     const actor = await requireOwner();
-    const parsed = studioCommand.safeParse(await readCommunityJson(request));
+    const parsed = studioCommand.safeParse(await readCommunityJson(request, 1_500_000));
     if (!parsed.success) return respond({ error: "invalid_input" }, 400);
     const command = parsed.data;
     const repo = studioRepository(true);
@@ -26,7 +27,13 @@ export async function POST(request: Request) {
       logger.info({ requestId: randomUUID(), operation: "studio.create", actor, id });
       return respond({ id }, 201);
     }
-    const revision = await repo.mutate(command);
+    const revision = process.env.DATABASE_URL?.trim()
+      ? await transaction(postgres(), async (client) => {
+        // Nested Hygraph updates cannot use a revision filter. Serialize Studio writes for the same edition.
+        await client.query("SELECT pg_advisory_xact_lock(192334, hashtext($1))", [command.id]);
+        return repo.mutate(command);
+      })
+      : await repo.mutate(command);
     if (command.action !== "save") {
       for (const locale of ["es", "en"]) {
         for (const path of ["", "/articulos", "/series", "/disciplinas", "/rss.xml"]) revalidatePath(`/${locale}${path}`);

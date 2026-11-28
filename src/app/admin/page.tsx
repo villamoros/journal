@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import { StudioMetrics } from "@/components/studio-metrics";
 import { StudioShell } from "@/components/studio-shell";
+import { StudioNotice } from "@/components/studio-notice";
 import { studioDay, studioMonth } from "@/modules/studio/dates";
 import { studioActivity, studioReaderCount } from "@/modules/studio/operations-data";
 import { editorialPlans } from "@/modules/studio/operations-store";
@@ -33,7 +34,10 @@ export default async function Page() {
     <div className="studio-work-area">
     <section className="studio-panel">
       <div className="studio-panel-heading"><h2>Ediciones recientes</h2><Link href="/admin/editorial">Abrir editorial →</Link></div>
-      {!list.available ? <p role="status">No se pudo consultar Hygraph.</p> : !list.data.entries.length ? <p>Aún no hay ediciones disponibles.</p> :
+      {!list.available ? <StudioNotice variant="error" title="No se pudieron cargar las ediciones"
+        action={<Link className="button secondary" href="/admin/configuracion#integraciones">Ver integraciones</Link>} />
+        : !list.data.entries.length ? <StudioNotice title="Aún no hay ediciones disponibles"
+          action={access.write ? <Link className="button secondary" href="/admin/editorial/nuevo">Crear primer borrador</Link> : undefined} /> :
         <ul className="studio-list">{list.data.entries.slice(0, 6).map((entry) => <li key={entry.id}>
           <Link href={access.drafts ? `/admin/editorial/${entry.id}` : `/${entry.language.toLowerCase()}/articulos/${entry.slug}`}>{entry.title}</Link><small>{entry.language.toUpperCase()}</small>
         </li>)}</ul>}

@@ -1,9 +1,10 @@
 "use client";
 
-import { SignInButton } from "@clerk/nextjs";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import { readerArticleHref, type ReaderArticle } from "@/modules/reader/state";
+import { accountAuthorizationHref } from "@/modules/privacy/contracts";
 import { useReaderState } from "@/modules/reader/use-reader-state";
 import { Bookmark, CheckSquare } from "./icons";
 
@@ -13,15 +14,16 @@ const labels = {
 } as const;
 
 export function SaveArticle({ article }: { article: ReaderArticle }) {
-  const { state, isLoaded, userId, update } = useReaderState();
+  const { state, isLoaded, userId, update, authorizationRequired } = useReaderState();
   const [error, setError] = useState(false);
   const copy = labels[article.locale];
   const saved = state.entries.some((entry) => entry.id === article.id && entry.savedAt !== undefined);
 
   if (!isLoaded) return null;
-  if (!userId) return <SignInButton mode="modal" fallbackRedirectUrl={readerArticleHref(article)}>
-    <button type="button" aria-label={copy.signIn}><Bookmark /> <span>{copy.signIn}</span></button>
-  </SignInButton>;
+  if (!userId) return <Link href={`/sign-in?redirect_url=${encodeURIComponent(readerArticleHref(article))}`} className="button secondary"><Bookmark /> <span>{copy.signIn}</span></Link>;
+  if (authorizationRequired) return <Link href={accountAuthorizationHref(readerArticleHref(article))} className="button secondary">
+    {article.locale === "es" ? "Autorizar la cuenta para guardar" : "Authorize your account to save"}
+  </Link>;
 
   return <>
     <button type="button" aria-label={saved ? copy.saved : copy.save} aria-pressed={saved} onClick={async () => {
@@ -37,7 +39,7 @@ export function ReadingTime({ minutes }: { minutes: number }) {
 }
 
 export function ReadingControls({ article, trackable }: { article: ReaderArticle; trackable: boolean }) {
-  const { state, userId, available, update } = useReaderState();
+  const { state, userId, available, update, authorizationRequired } = useReaderState();
   const [error, setError] = useState(false);
   const lastResumed = useRef<string | null>(null);
   const home = useRef<HTMLDivElement>(null);
@@ -89,7 +91,7 @@ export function ReadingControls({ article, trackable }: { article: ReaderArticle
   }, [article, tracked, update]);
 
   return <div className="reader-reading-controls" ref={home}>
-    {userId ? completed ? <p role="status">{copy.finished}</p> : <button className="button secondary" type="button" onClick={async () => {
+    {userId && !authorizationRequired ? completed ? <p role="status">{copy.finished}</p> : <button className="button secondary" type="button" onClick={async () => {
       setError(!await update({ action: "article", article, progress: 100 }));
     }}><CheckSquare />{copy.finish}</button> : null}
     {error ? <p role="alert">{copy.error}</p> : null}

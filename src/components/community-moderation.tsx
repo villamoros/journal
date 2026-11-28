@@ -4,14 +4,19 @@ import { useState } from "react";
 
 import type { ModerationItem } from "@/modules/community/contracts";
 import { CommunityForm, CommunityPagination, communityError, useCommunityData } from "./community-interactions";
+import { StudioNotice } from "./studio-notice";
 
 export function CommunityModeration() {
   const [revision, setRevision] = useState(0);
   const [page, setPage] = useState(1);
   const result = useCommunityData<{ entries: ModerationItem[]; hasNext: boolean }>(`view=moderation&page=${page}`, revision);
   return <section className="community-discussions" aria-label="Cola de reportes">
-    {!result ? <p role="status">Cargando cola…</p> : result.error ? <p role="alert">{communityError("es", result.error)}</p> : null}
-    {result?.data?.entries.length === 0 ? <p>La cola está al día.</p> : null}
+    {!result ? <StudioNotice variant="loading" title="Cargando cola de moderación…" /> : result.error ?
+      <StudioNotice variant="error" title="No se pudo cargar la cola"
+        action={<button className="button secondary" type="button" onClick={() => setRevision((value) => value + 1)}>Reintentar</button>}>
+        {communityError("es", result.error)}
+      </StudioNotice> : null}
+    {result?.data?.entries.length === 0 ? <StudioNotice title="La cola está al día" /> : null}
     {result?.data?.entries.map(({ entry, status, reports }) => <article className="community-live-entry" key={entry.id}>
       <h2>{entry.title ?? "Respuesta"}</h2>
       <p>{entry.authorName} · {status === "hidden" ? "Oculto" : "Visible"}</p>

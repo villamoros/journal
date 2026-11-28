@@ -1,7 +1,9 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useReaderState } from "@/modules/reader/use-reader-state";
+import { THEME_STORAGE_KEY as STORAGE_KEY } from "@/modules/privacy/contracts";
+import { useFunctionalStorage } from "./privacy-provider";
 
 export type ThemePreference = "light" | "dark" | "system";
 
@@ -13,7 +15,6 @@ type ThemeContextValue = {
 };
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
-const STORAGE_KEY = "villamoros-journal:theme:v1";
 
 function resolveTheme(preference: ThemePreference) {
   if (preference !== "system") return preference;
@@ -23,6 +24,8 @@ function resolveTheme(preference: ThemePreference) {
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [preference, setPreferenceState] = useState<ThemePreference>("system");
   const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">("light");
+  const visitPreference = useRef<ThemePreference | null>(null);
+  const functionalStorage = useFunctionalStorage();
   const { userId, state, update: updateReader } = useReaderState();
   const accountTheme = state.preferences.theme;
 
@@ -34,22 +37,31 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const stored = window.localStorage.getItem(STORAGE_KEY);
-    const initial = stored === "light" || stored === "dark" || stored === "system" ? stored : "system";
+    let stored: string | null = null;
+    try {
+      if (functionalStorage) {
+        stored = visitPreference.current ?? window.localStorage.getItem(STORAGE_KEY);
+        if (visitPreference.current) window.localStorage.setItem(STORAGE_KEY, visitPreference.current);
+      }
+      else if (functionalStorage === false) window.localStorage.removeItem(STORAGE_KEY);
+    } catch { /* Browser storage may be unavailable. */ }
     queueMicrotask(() => {
+      const initial = visitPreference.current ?? (stored === "light" || stored === "dark" || stored === "system" ? stored : "system");
       setPreferenceState(initial);
       apply(initial);
     });
-  }, [apply]);
+  }, [apply, functionalStorage]);
 
   useEffect(() => {
     if (!userId || !accountTheme) return;
     queueMicrotask(() => {
-      try { window.localStorage.setItem(STORAGE_KEY, accountTheme); } catch { /* Cache can be unavailable. */ }
+      if (functionalStorage) {
+        try { window.localStorage.setItem(STORAGE_KEY, accountTheme); } catch { /* Cache can be unavailable. */ }
+      }
       setPreferenceState(accountTheme);
       apply(accountTheme);
     });
-  }, [accountTheme, apply, userId]);
+  }, [accountTheme, apply, functionalStorage, userId]);
 
   useEffect(() => {
     if (preference !== "system") return;
@@ -60,11 +72,14 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, [apply, preference]);
 
   const setPreference = useCallback((next: ThemePreference) => {
-    try { window.localStorage.setItem(STORAGE_KEY, next); } catch { /* Cache can be unavailable. */ }
+    visitPreference.current = next;
+    if (functionalStorage) {
+      try { window.localStorage.setItem(STORAGE_KEY, next); } catch { /* Cache can be unavailable. */ }
+    }
     setPreferenceState(next);
     apply(next);
     if (userId) void updateReader({ action: "theme", value: next });
-  }, [apply, updateReader, userId]);
+  }, [apply, functionalStorage, updateReader, userId]);
 
   const toggleTheme = useCallback(() => setPreference(resolvedTheme === "dark" ? "light" : "dark"), [resolvedTheme, setPreference]);
   const value = useMemo(() => ({ preference, resolvedTheme, setPreference, toggleTheme }), [preference, resolvedTheme, setPreference, toggleTheme]);

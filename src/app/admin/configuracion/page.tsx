@@ -40,6 +40,7 @@ export default async function Page() {
     <section className="studio-panel" id="equipo"><h2>Equipo y acceso</h2>
       <p>La cuenta propietaria de Clerk tiene acceso a la administración. Los lectores usan Mi espacio.</p>
       <Link href="/admin/lectores">Abrir directorio de lectores →</Link>
+      <p><Link href="/admin/privacidad">Consultar registro de privacidad →</Link></p>
     </section>
     <section className="studio-panel" id="mantenimiento"><h2>Regenerar caché editorial</h2>
       <p>Solicita la revalidación del catálogo, el mapa del sitio y los canales RSS.</p>

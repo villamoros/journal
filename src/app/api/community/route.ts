@@ -8,6 +8,7 @@ import { assertSameOrigin, readCommunityJson } from "@/modules/community/http";
 import { CommunityError } from "@/modules/community/repository";
 import { loadEditorialDetail } from "@/modules/editorial/articles/article-service";
 import { isOwner } from "@/modules/identity/auth/owner-policy";
+import { accountPrivacyAuthorized } from "@/modules/privacy/session";
 import { logger } from "@/shared/observability/logger";
 
 export const runtime = "nodejs";
@@ -44,6 +45,7 @@ export async function GET(request: Request) {
         if (!isOwner(userId, process.env.OWNER_CLERK_USER_ID ?? "")) return reply({ error: "owner_required" }, 403);
         return reply(await communityRepository().moderationQueue({ id: userId, name: "", owner: true }, query.page));
       }
+      if (!await accountPrivacyAuthorized(userId)) return reply({ error: "privacy_authorization_required" }, 428);
     }
     const repository = communityRepository();
     const article = query.view === "article" ? await getPublishedArticle(query.locale, query.slug) : undefined;
@@ -58,6 +60,7 @@ export async function POST(request: Request) {
     assertSameOrigin(request);
     const { userId } = await auth();
     if (!userId) return reply({ error: "sign_in_required" }, 401);
+    if (!await accountPrivacyAuthorized(userId)) return reply({ error: "privacy_authorization_required" }, 428);
     const result = communityCommand.safeParse(await readCommunityJson(request));
     if (!result.success) return reply({ error: "invalid_body" }, 400);
     const command = result.data;

@@ -10,7 +10,8 @@ export async function GET(): Promise<Response> {
   let databaseReady = false;
   if (integrations.postgres.configured) {
     try {
-      const result = await postgres().query("SELECT to_regclass('journal_migrations') IS NOT NULL AND to_regclass('reader_state') IS NOT NULL AS ready");
+      const result = await postgres().query(`SELECT to_regclass('journal_migrations') IS NOT NULL
+        AND to_regclass('reader_state') IS NOT NULL AND to_regclass('privacy_receipts') IS NOT NULL AS ready`);
       databaseReady = result.rows[0].ready === true;
     } catch {
       databaseReady = false;

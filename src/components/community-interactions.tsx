@@ -1,10 +1,12 @@
 "use client";
 
-import { SignInButton, useAuth } from "@clerk/nextjs";
+import { useAuth } from "@clerk/nextjs";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 import type { CommunityCommandInput, CommunityEntry, CommunityLocale } from "@/modules/community/contracts";
+import { accountAuthorizationHref } from "@/modules/privacy/contracts";
 
 type Result<T> = { data: T; error?: never } | { data?: never; error: string };
 
@@ -65,7 +67,8 @@ export function communityError(locale: CommunityLocale, error: string) {
 }
 
 export function CommunitySignIn({ locale }: { locale: CommunityLocale }) {
-  return <SignInButton mode="modal"><button type="button" className="button secondary">{communityLabels[locale].signIn}</button></SignInButton>;
+  const path = usePathname();
+  return <Link href={`/sign-in?redirect_url=${encodeURIComponent(path)}`} className="button secondary">{communityLabels[locale].signIn}</Link>;
 }
 
 export function CommunityForm({ locale, label, fields, command, done, success }: {
@@ -77,7 +80,8 @@ export function CommunityForm({ locale, label, fields, command, done, success }:
   success?: string;
 }) {
   const [pending, setPending] = useState(false);
-  const [feedback, setFeedback] = useState<{ error?: string; success?: string }>();
+  const [feedback, setFeedback] = useState<{ error?: string; success?: string; authorization?: boolean }>();
+  const path = usePathname();
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -92,7 +96,8 @@ export function CommunityForm({ locale, label, fields, command, done, success }:
       });
       const json = await response.json();
       if (!response.ok) {
-        setFeedback({ error: communityError(locale, String(json.error || "")) });
+        if (response.status === 428 && json.error === "privacy_authorization_required") setFeedback({ authorization: true });
+        else setFeedback({ error: communityError(locale, String(json.error || "")) });
         return;
       }
       form.reset();
@@ -108,6 +113,9 @@ export function CommunityForm({ locale, label, fields, command, done, success }:
   return <form className="community-form" onSubmit={submit}>
     <fieldset disabled={pending}>{fields}<button type="submit" className="button primary">{label}</button></fieldset>
     {feedback?.error ? <p role="alert">{feedback.error}</p> : null}
+    {feedback?.authorization && <p role="alert"><Link className="community-thread-link" href={accountAuthorizationHref(path)}>
+      {locale === "es" ? "Autoriza el tratamiento de tu cuenta para participar." : "Authorize processing of your account data to participate."}
+    </Link></p>}
     {feedback?.success ? <p role="status">{feedback.success}</p> : null}
   </form>;
 }

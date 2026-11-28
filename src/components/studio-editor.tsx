@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, useTransition, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition, type FormEvent } from "react";
 
-import type { DraftEdition, StudioCommand } from "@/modules/studio/contracts";
+import { studioSections, type DraftEdition, type StudioCommand, type StudioSection } from "@/modules/studio/contracts";
 
 const messages: Record<string, string> = {
   invalid_input: "Revisa el título y los límites de los campos.",
@@ -13,7 +13,11 @@ const messages: Record<string, string> = {
   schema_requires_hygraph: "El esquema de Hygraph requiere campos adicionales para crear esta edición.",
   route_exists: "Ya existe una edición con esta ruta en el idioma seleccionado.",
   route_mismatch: "La ruta cambió en Hygraph. Recarga la edición para continuar.",
-  body_required: "Añade el contenido del artículo en Hygraph antes de publicarlo.",
+  body_required: "Guarda al menos una sección antes de publicar.",
+  body_schema_unavailable: "Hygraph todavía no admite el cuerpo. Tu texto sigue disponible en esta pestaña.",
+  section_empty: "Escribe texto en cada sección que quieras guardar.",
+  section_read_only: "Una sección cambió o contiene formato avanzado. Recarga la edición antes de modificarla.",
+  section_limit: "La edición alcanzó el límite de secciones.",
   formatted_summary: "El resumen contiene formato. Edítalo en Hygraph.",
   write_not_configured: "Falta configurar el token de escritura de Studio.",
   draft_missing: "El borrador ya no está disponible.",
@@ -82,8 +86,8 @@ const fields = [
 ] as const;
 type Fields = Record<(typeof fields)[number][0], string>;
 
-export function StudioEditor({ edition, summary, writable }: {
-  edition: Omit<DraftEdition, "summary">; summary: string | null; writable: boolean;
+export function StudioEditor({ edition, summary, sections, bodyReady, writable }: {
+  edition: Omit<DraftEdition, "summary">; summary: string | null; sections: StudioSection[]; bodyReady: boolean; writable: boolean;
 }) {
   const router = useRouter();
   const [form, setForm] = useState<Fields>(() => ({
@@ -91,17 +95,27 @@ export function StudioEditor({ edition, summary, writable }: {
     seoTitle: edition.seoTitle ?? "", seoDescription: edition.seoDescription ?? "", summary: summary ?? "",
   }));
   const [saved, setSaved] = useState(form);
+  const [body, setBody] = useState(sections);
+  const [savedBody, setSavedBody] = useState(sections);
+  const [lastSaved, setLastSaved] = useState<string | null>(null);
   const [revision, setRevision] = useState(edition.updatedAt);
   const [status, setStatus] = useState<"ready" | "saving" | "error" | "conflict">("ready");
   const [message, setMessage] = useState("");
   const [recovery, setRecovery] = useState<Fields | null>(null);
+  const [recoveredText, setRecoveredText] = useState("");
   const [action, setAction] = useState<"publish" | "unpublish" | "delete" | null>(null);
   const [typedSlug, setTypedSlug] = useState("");
   const [releasing, setReleasing] = useState(false);
   const [refreshing, startRefresh] = useTransition();
   const releasePending = releasing || refreshing;
   const locked = useRef(false);
-  const dirty = fields.some(([name]) => form[name] !== saved[name]);
+  const metadataDirty = fields.some(([name]) => form[name] !== saved[name]);
+  const changedSections = useMemo(() => body.filter((section) => {
+    const previous = savedBody.find((savedSection) => savedSection.anchorId === section.anchorId);
+    return !previous || section.heading !== previous.heading || section.headingLevel !== previous.headingLevel || section.text !== previous.text;
+  }), [body, savedBody]);
+  const dirty = metadataDirty || changedSections.length > 0;
+  const hasBody = edition.bodyBlocks.length > 0 || savedBody.length > 0;
   const valid = form.title.trim().length >= 4;
   const language = edition.language.toLowerCase();
   const locale = language === "es" || language === "en" ? language : null;
@@ -111,40 +125,63 @@ export function StudioEditor({ edition, summary, writable }: {
   const confirmLabel = action === "publish" ? "Publicar" : action === "unpublish" ? "Retirar" : "Eliminar edición";
 
   const save = useCallback(async () => {
-    if (locked.current || !writable || !dirty || !valid || status === "conflict") return;
+    if (locked.current || !writable || !valid || status === "conflict") return;
+    if (!dirty) {
+      setMessage("El borrador está al día.");
+      return;
+    }
+    if (!bodyReady && !metadataDirty) {
+      try {
+        sessionStorage.setItem(recoveryKey, JSON.stringify({ revision, form, body }));
+        setMessage("El texto se conserva en esta pestaña. Hygraph todavía no puede guardarlo.");
+      } catch {
+        setMessage("Esta pestaña no pudo guardar una copia. Copia el texto antes de salir.");
+      }
+      return;
+    }
+    if (bodyReady && changedSections.some((section) => !section.text.trim())) {
+      setMessage("Escribe el texto de las secciones nuevas o quítalas antes de guardar.");
+      return;
+    }
     locked.current = true;
     setStatus("saving");
     setMessage("");
     try {
       const result = await send({ action: "save", id: edition.id, revision, ...form,
-        summary: summary !== null && form.summary !== saved.summary ? form.summary : undefined });
+        summary: summary !== null && form.summary !== saved.summary ? form.summary : undefined,
+        sections: bodyReady && changedSections.length ? changedSections : undefined });
       if (!result.revision) throw new Error("missing_result");
       setSaved(form);
+      if (bodyReady) setSavedBody(body);
       setRevision(result.revision);
       setStatus("ready");
-      setMessage("Borrador guardado.");
-      try { sessionStorage.removeItem(recoveryKey); } catch { /* Storage can be disabled. */ }
+      setLastSaved(new Date().toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" }));
+      setMessage(!bodyReady && changedSections.length ? "Metadatos guardados en Hygraph. El cuerpo sigue pendiente." : "Borrador guardado.");
+      if (bodyReady || !changedSections.length) {
+        try { sessionStorage.removeItem(recoveryKey); } catch { /* Storage can be disabled. */ }
+      }
     } catch (cause) {
       setStatus(cause instanceof Error && cause.message === "revision_conflict" ? "conflict" : "error");
       setMessage(errorMessage(cause));
     } finally {
       locked.current = false;
     }
-  }, [dirty, edition.id, form, recoveryKey, revision, saved.summary, status, summary, valid, writable]);
+  }, [body, bodyReady, changedSections, dirty, edition.id, form, metadataDirty, recoveryKey, revision, saved.summary, status, summary, valid, writable]);
 
   useEffect(() => {
-    if (!writable || !dirty || !valid || status !== "ready" || releasePending) return;
+    if (!writable || !valid || status !== "ready" || releasePending || (!metadataDirty && (!bodyReady || !changedSections.length))) return;
+    if (bodyReady && changedSections.some((section) => !section.text.trim())) return;
     const timer = window.setTimeout(() => void save(), 1200);
     return () => window.clearTimeout(timer);
-  }, [dirty, releasePending, save, status, valid, writable]);
+  }, [bodyReady, changedSections, metadataDirty, releasePending, save, status, valid, writable]);
 
   useEffect(() => {
     if (!writable || !dirty) return;
-    try { sessionStorage.setItem(recoveryKey, JSON.stringify({ revision, form })); } catch { /* Storage can be disabled. */ }
+    try { sessionStorage.setItem(recoveryKey, JSON.stringify({ revision, form, body })); } catch { /* Storage can be disabled. */ }
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty, form, recoveryKey, revision, writable]);
+  }, [body, dirty, form, recoveryKey, revision, writable]);
 
   function recover() {
     try {
@@ -153,16 +190,27 @@ export function StudioEditor({ edition, summary, writable }: {
         setMessage("Esta pestaña no tiene cambios guardados para recuperar.");
         return;
       }
+      const recoveredBody = studioSections.safeParse(entry.body).data;
       if (entry.revision !== revision || status === "conflict") {
         setRecovery(entry.form as Fields);
+        setRecoveredText(recoveredBody?.map(({ heading, text }) => [heading, text].filter(Boolean).join("\n")).join("\n\n") || "");
         setMessage("La revisión cambió. Copia los campos recuperados que quieras conservar.");
         return;
       }
       setForm(entry.form as Fields);
+      if (recoveredBody) setBody(recoveredBody);
       setMessage("Cambios recuperados.");
     } catch {
       setMessage("La recuperación local no está disponible.");
     }
+  }
+
+  function patchSection(anchorId: string, change: Partial<Pick<StudioSection, "heading" | "text">>) {
+    setBody((current) => current.map((section) => section.anchorId === anchorId ? { ...section, ...change } : section));
+  }
+
+  function addSection() {
+    setBody((current) => [...current, { anchorId: `section-${crypto.randomUUID()}`, heading: "", headingLevel: 2, text: "" }]);
   }
 
   async function confirmAction() {
@@ -196,31 +244,54 @@ export function StudioEditor({ edition, summary, writable }: {
   return <div className="studio-editor-grid studio-editor-columns">
     <section className="studio-panel">
       <h2>Estructura del artículo</h2>
-      {edition.bodyBlocks.length ? <ol>{edition.bodyBlocks.map((block) => <li key={block.id}>{block.heading || block.__typename}</li>)}</ol>
-        : <p>Añade los bloques del artículo en Hygraph.</p>}
+      {body.length ? <ol>{body.map((section, index) => <li key={section.anchorId}>
+        <a href={`#editor-${section.anchorId}`}>{section.heading || `Sección ${index + 1}`}</a>
+      </li>)}</ol> : <p>Empieza con una sección de texto.</p>}
+      {edition.bodyBlocks.length > sections.length && <p className="studio-muted">Los bloques con formato avanzado se conservan y se editan en Hygraph.</p>}
     </section>
     <section className="studio-panel">
-      <h2>Metadatos y resumen</h2>
+      <div className="studio-panel-heading"><h2>Escribir artículo</h2>
+        {lastSaved && <small>Último guardado · {lastSaved}</small>}
+      </div>
       <form className="studio-fields" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+        <div className="studio-actions">
+          <button type="submit" className="button primary" disabled={!writable || !valid || status === "saving" || status === "conflict" || releasePending}>
+            {status === "saving" ? "Guardando…" : "Guardar borrador"}
+          </button>
+          {writable && <button type="button" className="button secondary" disabled={status === "saving" || releasePending} onClick={recover}>Recuperar cambios locales</button>}
+        </div>
+        <p role="status">{status === "saving" ? "Guardando borrador…" : message || (dirty ? "Cambios pendientes" : "Sin cambios pendientes")}</p>
+        <label>Título<input required minLength={4} maxLength={180} value={form.title} readOnly={!writable || releasePending}
+          onChange={(event) => setForm((current) => ({ ...current, title: event.target.value }))} /></label>
+        {!bodyReady && <p className="studio-editor-note" role="status">Puedes escribir aquí. Mientras Hygraph no tenga los campos de <code>TextSection</code>, el texto sólo se conserva en esta pestaña.</p>}
+        {body.map((section, index) => <fieldset id={`editor-${section.anchorId}`} key={section.anchorId} className="studio-text-section">
+          <legend>Sección {index + 1}</legend>
+          <label>Encabezado<input value={section.heading} maxLength={180} readOnly={!writable || releasePending}
+            onChange={(event) => patchSection(section.anchorId, { heading: event.target.value })} /></label>
+          <label>Texto<textarea value={section.text} rows={9} maxLength={12000} readOnly={!writable || releasePending}
+            onChange={(event) => patchSection(section.anchorId, { text: event.target.value })} /></label>
+          {!savedBody.some(({ anchorId }) => anchorId === section.anchorId) && <button type="button" className="button secondary"
+            disabled={!writable || releasePending || status === "saving"} onClick={() => setBody((current) => current.filter(({ anchorId }) => anchorId !== section.anchorId))}>Quitar sección nueva</button>}
+        </fieldset>)}
+        <button type="button" className="button secondary" disabled={!writable || releasePending || body.length >= 20}
+          onClick={addSection}>{body.length ? "Añadir sección" : "Escribir primera sección"}</button>
+        <details className="studio-fields"><summary>Resumen y metadatos</summary>
         {fields.map(([name, label, limit]) => {
+          if (name === "title") return null;
           if (name === "summary" && summary === null) return <p key={name}>El resumen con formato se edita en Hygraph.</p>;
           const props = {
             maxLength: limit, value: form[name], readOnly: !writable || releasePending,
             onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
               setForm((current) => ({ ...current, [name]: event.target.value })),
           };
-          return <label key={name}>{label}{name === "title" || name === "seoTitle"
-            ? <input {...props} required={name === "title"} minLength={name === "title" ? 4 : undefined} />
+          return <label key={name}>{label}{name === "seoTitle"
+            ? <input {...props} />
             : <textarea {...props} rows={name === "summary" ? 5 : 2} />}</label>;
         })}
-        <div className="studio-actions">
-          <button type="submit" className="button primary" disabled={!dirty || !valid || status === "saving" || status === "conflict" || releasePending}>Guardar borrador</button>
-          {writable && <button type="button" className="button secondary" disabled={status === "saving" || releasePending} onClick={recover}>Recuperar cambios locales</button>}
-        </div>
+        </details>
       </form>
-      <p role="status">{status === "saving" ? "Guardando…" : message || (dirty ? "Cambios pendientes" : "")}</p>
       {recovery && <label className="studio-fields">Copia recuperada<textarea readOnly rows={8}
-        value={fields.map(([name, label]) => `${label}\n${recovery[name]}`).join("\n\n")} /></label>}
+        value={[...fields.map(([name, label]) => `${label}\n${recovery[name]}`), recoveredText].join("\n\n")} /></label>}
     </section>
     <aside className="studio-editor-aside">
       <section className="studio-panel">
@@ -228,7 +299,7 @@ export function StudioEditor({ edition, summary, writable }: {
         <p>{edition.language.toUpperCase()} · {published ? "Publicada" : "Borrador"}</p>
         {locale && <p><Link className="button secondary" href={`/admin/preview/${locale}/${edition.slug}`} target="_blank">Vista previa ↗</Link></p>}
         {locale && <div className="studio-actions">
-          <button className="button primary" disabled={!writable || blocked || !edition.bodyBlocks.length}
+          <button className="button primary" disabled={!writable || blocked || !hasBody}
             onClick={() => setAction("publish")}>{published ? "Publicar cambios" : "Publicar"}</button>
           {published && <button className="button secondary" disabled={!writable || blocked}
             onClick={() => setAction("unpublish")}>Retirar</button>}

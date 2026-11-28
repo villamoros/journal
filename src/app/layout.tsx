@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { ClerkProvider } from "@clerk/nextjs";
 
 import { ThemeProvider } from "@/components/theme-provider";
+import { PrivacyProvider } from "@/components/privacy-provider";
 
 import "./globals.css";
 
@@ -15,9 +16,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="es" suppressHydrationWarning>
       <body>
-        <script dangerouslySetInnerHTML={{ __html: `(function(){try{var k='villamoros-journal:theme:v1',p=localStorage.getItem(k)||'system',d=p==='dark'||(p==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.dataset.theme=d?'ink':'paper';document.documentElement.style.colorScheme=d?'dark':'light'}catch(e){}})()` }} />
-        <ClerkProvider signInUrl="/sign-in" signUpUrl="/sign-up">
-          <ThemeProvider>{children}</ThemeProvider>
+        <script dangerouslySetInnerHTML={{ __html: `(function(){var p=matchMedia('(prefers-color-scheme: dark)').matches;document.documentElement.dataset.theme=p?'ink':'paper';document.documentElement.style.colorScheme=p?'dark':'light'})()` }} />
+        <ClerkProvider signInUrl="/sign-in" signUpUrl="/sign-up" telemetry={false}>
+          <PrivacyProvider><ThemeProvider>{children}</ThemeProvider></PrivacyProvider>
         </ClerkProvider>
       </body>
     </html>

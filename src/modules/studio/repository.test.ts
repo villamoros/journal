@@ -50,6 +50,30 @@ describe("Studio editorial repository", () => {
     expect(execute).toHaveBeenNthCalledWith(5, expect.stringContaining("stage: PUBLISHED, from: [PUBLISHED]"), { where: { id: draft.id, updatedAt: newer } });
   });
 
+  it("saves a new text section without replacing existing blocks", async () => {
+    const shape = ["anchorId", "heading", "headingLevel", "content"].map((name) => ({ name }));
+    const execute = vi.fn<GraphqlExecutor>()
+      .mockResolvedValueOnce({ section: { fields: shape }, create: { inputFields: shape } })
+      .mockResolvedValueOnce({ articleEdition: { ...draft, bodyBlocks: [{ id: "figure123", __typename: "FigureBlock" }] } })
+      .mockResolvedValueOnce({ result: { id: draft.id, updatedAt: newer } });
+    const section = { anchorId: "section-550e8400-e29b-41d4-a716-446655440000", heading: "Introducción", headingLevel: 2, text: "Primer párrafo.\nSegundo párrafo." };
+    await expect(createStudioRepository(execute).mutate({ ...save, sections: [section] })).resolves.toBe(newer);
+    expect(execute.mock.calls[2][1]).toMatchObject({
+      id: draft.id, data: { bodyBlocks: { create: [{ TextSection: { data: {
+        anchorId: section.anchorId, heading: section.heading, headingLevel: 2,
+        content: { children: [{ children: [{ text: "Primer párrafo." }] }, { children: [{ text: "Segundo párrafo." }] }] },
+      } } }] } },
+    });
+    expect(execute.mock.calls[2][1]).not.toHaveProperty("data.bodyBlocks.delete");
+  });
+
+  it("refuses to send nested writes when Hygraph lacks text fields", async () => {
+    const execute = vi.fn<GraphqlExecutor>().mockResolvedValue({ section: { fields: [{ name: "id" }] }, create: { inputFields: [] } });
+    const sections = [{ anchorId: "section-550e8400-e29b-41d4-a716-446655440000", heading: "Inicio", headingLevel: 2, text: "Primer párrafo." }];
+    await expect(createStudioRepository(execute).mutate({ ...save, sections })).rejects.toMatchObject({ code: "body_schema_unavailable" });
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
   it("rejects creation in a language the CMS does not support", async () => {
     const execute = vi.fn<GraphqlExecutor>().mockResolvedValueOnce({
       language: { enumValues: [{ name: "es" }] }, type: { enumValues: [{ name: "article" }] }, create: { inputFields: [] },
