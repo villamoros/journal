@@ -14,6 +14,11 @@
 * { box-sizing: border-box; }
 
 html { scroll-behavior: smooth; }
+.editorial-insert { margin: 1.75rem 0; padding: 1.25rem; border: 1px solid var(--line); border-radius: 10px; background: var(--paper-deep); }
+.editorial-insert > :first-child { margin-top: 0; }
+.editorial-insert > :last-child { margin-bottom: 0; }
+.editorial-video { display: grid; gap: .75rem; justify-items: start; }
+.editorial-video-frame { width: 100%; aspect-ratio: 16 / 9; border: 0; }
 
 body {
   margin: 0;

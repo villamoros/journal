@@ -1,26 +1,38 @@
 "use client";
 
-import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
+import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
 import StarterKit from "@tiptap/starter-kit";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { editorialLink } from "@/modules/editorial/links";
 import { fromEditorDocument, toEditorDocument, type StudioRichText } from "@/modules/studio/rich-text";
 
 const extensions = [StarterKit.configure({
   heading: { levels: [2, 3] },
-  blockquote: false, bulletList: false, orderedList: false, listItem: false, listKeymap: false,
+  blockquote: false,
   codeBlock: false, horizontalRule: false, hardBreak: false, strike: false, underline: false,
   link: { openOnClick: false, autolink: false, linkOnPaste: true, HTMLAttributes: { target: null } },
 })];
 
-export function StudioRichEditor({ value, readOnly, label, onChange }: {
+export function StudioRichEditor({ value, readOnly, label, onChange, renderInsert }: {
   value: StudioRichText;
   readOnly: boolean;
   label: string;
   onChange: (value: StudioRichText) => void;
+  renderInsert?: (splitAt: number) => ReactNode;
 }) {
   const lastEdited = useRef(value);
+  const surface = useRef<HTMLDivElement>(null);
+  const [insertPoint, setInsertPoint] = useState<{ index: number; top: number } | null>(null);
+  function locateInsert(editor: Editor) {
+    if (!renderInsert) return;
+    const { $from, empty } = editor.state.selection;
+    const index = $from.index(0) + 1;
+    const block = empty && $from.depth ? editor.view.nodeDOM($from.before(1)) : null;
+    const top = surface.current?.getBoundingClientRect().top;
+    setInsertPoint(block instanceof HTMLElement && top !== undefined && index < editor.state.doc.childCount
+      ? { index, top: block.getBoundingClientRect().bottom - top } : null);
+  }
   const [linkEdit, setLinkEdit] = useState<{ address: string; from: number; to: number; linked: boolean } | null>(null);
   const linkDialog = useRef<HTMLDialogElement>(null);
   const [linkError, setLinkError] = useState(false);
@@ -32,12 +44,16 @@ export function StudioRichEditor({ value, readOnly, label, onChange }: {
       const next = fromEditorDocument(editor.getJSON());
       lastEdited.current = next;
       onChange(next);
+      locateInsert(editor);
     },
+    onSelectionUpdate: ({ editor }) => locateInsert(editor),
+    onFocus: ({ editor }) => locateInsert(editor),
   });
   const selection = useEditorState({ editor, selector: ({ editor }) => ({
     bold: editor?.isActive("bold"), italic: editor?.isActive("italic"), code: editor?.isActive("code"),
     heading: editor?.isActive("heading", { level: 3 }) ? "3" : editor?.isActive("heading", { level: 2 }) ? "2" : "p",
     link: editor?.isActive("link"), canLink: editor && (!editor.state.selection.empty || editor.isActive("link")),
+    bulletList: editor?.isActive("bulletList"), orderedList: editor?.isActive("orderedList"),
   }) });
 
   useEffect(() => { editor?.setEditable(!readOnly, false); }, [editor, readOnly]);
@@ -82,6 +98,10 @@ export function StudioRichEditor({ value, readOnly, label, onChange }: {
         else chain.setHeading({ level: target.value === "2" ? 2 : 3 }).run();
       }}><option value="p">Párrafo</option><option value="2">Encabezado 2</option><option value="3">Encabezado 3</option></select>
       {formatActions}
+      <button type="button" aria-label="Lista con viñetas" aria-pressed={Boolean(selection?.bulletList)}
+        onClick={() => editor.chain().focus().toggleBulletList().run()}>• Lista</button>
+      <button type="button" aria-label="Lista numerada" aria-pressed={Boolean(selection?.orderedList)}
+        onClick={() => editor.chain().focus().toggleOrderedList().run()}>1. Lista</button>
     </div>}
     {editor && !readOnly && <BubbleMenu editor={editor} className="studio-bubble-menu" role="group" aria-label="Formato de la selección"
       updateDelay={80} options={{ strategy: "fixed", placement: "top", offset: 10, flip: true, shift: { padding: 12 } }}
@@ -108,6 +128,11 @@ export function StudioRichEditor({ value, readOnly, label, onChange }: {
         <button type="button" className="button secondary" onClick={() => linkDialog.current?.close()}>Cancelar</button>
       </div>
     </div>}</dialog>
-    <EditorContent editor={editor} />
+    <div className="studio-rich-content" ref={surface}>
+      <EditorContent editor={editor} />
+      {!readOnly && insertPoint && renderInsert && <div className="studio-caret-insert" style={{ top: insertPoint.top }}>
+        {renderInsert(insertPoint.index)}
+      </div>}
+    </div>
   </div>;
 }

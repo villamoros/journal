@@ -2,16 +2,19 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { z } from "zod";
-import { codeLanguages, studioImage, type StudioBlockInput, type StudioImage } from "@/modules/studio/contracts";
+import { codeLanguages, studioBlockInput, studioImage, type StudioBlockInput, type StudioImage } from "@/modules/studio/contracts";
 
-const kinds = [["figure", "Imagen"], ["quote", "Cita"], ["code", "Código"]] as const;
+export const studioBlockKinds = [
+  ["heading", "Encabezado"], ["figure", "Imagen"], ["quote", "Cita"], ["video", "Vídeo"],
+  ["embed", "Tarjeta de enlace"], ["newsletter", "Newsletter"], ["code", "Código"], ["table", "Tabla"],
+] as const;
 
-export function StudioBlockComposer({ onClose, onInsert }: {
+export function StudioBlockComposer({ kind, onClose, onInsert }: {
+  kind: StudioBlockInput["kind"];
   onClose: () => void;
   onInsert: (block: StudioBlockInput) => Promise<void>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [kind, setKind] = useState<StudioBlockInput["kind"]>("figure");
   const [search, setSearch] = useState("");
   const [images, setImages] = useState<StudioImage[]>([]);
   const [selected, setSelected] = useState<StudioImage>();
@@ -48,17 +51,35 @@ export function StudioBlockComposer({ onClose, onInsert }: {
     if (sending.current || (kind === "figure" && !selected)) return;
     const data = new FormData(event.currentTarget);
     const field = (name: string) => String(data.get(name) ?? "");
-    const block: StudioBlockInput = kind === "figure" && selected
-      ? { kind, assetId: selected.id, alt: field("alt"), caption: field("caption") }
-      : kind === "quote" ? { kind, quote: field("quote"), attribution: field("attribution") }
-        : { kind: "code", code: field("code"), language: codeLanguages.find((language) => language === field("language")) ?? "text", title: field("title") };
-    if ((block.kind === "figure" && !block.alt.trim()) || (block.kind === "quote" && !block.quote.trim()) ||
-      (block.kind === "code" && !block.code.trim())) { setError("Completa el campo principal del bloque."); return; }
+    let values;
+    switch (kind) {
+      case "figure": values = { assetId: selected?.id, alt: field("alt"), caption: field("caption") }; break;
+      case "quote": values = { quote: field("quote"), attribution: field("attribution") }; break;
+      case "code": values = { code: field("code"), language: field("language"), title: field("title") }; break;
+      case "heading": values = { title: field("title"), level: Number(field("level")) }; break;
+      case "video": values = { url: field("url"), title: field("title") }; break;
+      case "table": {
+        const rows = field("table").split(/\r?\n/).filter((line) => line.trim()).map((line) =>
+          line.includes("\t") ? line.split("\t") : line.trim().replace(/^\||\|$/g, "").split("|"));
+        const [headers, ...dataRows] = rows;
+        const body = dataRows[0]?.every((cell) => /^:?-{3,}:?$/.test(cell.trim())) ? dataRows.slice(1) : dataRows;
+        values = { caption: field("caption"), data: { headers, rows: body } };
+        break;
+      }
+      default: values = { url: field("url"), title: field("title"), description: field("description") };
+    }
+    const parsed = studioBlockInput.safeParse({ kind, ...values });
+    if (!parsed.success) {
+      setError(kind === "video" ? "Introduce un enlace HTTPS de YouTube o Vimeo y un título."
+        : kind === "table" ? "Escribe encabezados y al menos una fila con el mismo número de columnas."
+          : "Revisa los campos obligatorios y el formato de los datos.");
+      return;
+    }
     sending.current = true;
     setPending(true);
     setError("");
     try {
-      await onInsert(block);
+      await onInsert(parsed.data);
       dialog.current?.close();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "No se pudo insertar el bloque.");
@@ -70,14 +91,29 @@ export function StudioBlockComposer({ onClose, onInsert }: {
   return <dialog ref={dialog} className="studio-writing-drawer" aria-labelledby="studio-block-title" onClose={onClose}
     onCancel={(event) => { if (sending.current) event.preventDefault(); }}>
     <div className="studio-drawer-heading">
-      <h2 id="studio-block-title">Insertar bloque</h2>
+      <h2 id="studio-block-title">{studioBlockKinds.find(([value]) => value === kind)?.[1]}</h2>
       <button type="button" className="studio-writing-tool" disabled={pending} onClick={() => dialog.current?.close()}>Cerrar</button>
     </div>
     <form className="studio-drawer-body studio-fields" onSubmit={insert}>
-      <div className="studio-actions" role="group" aria-label="Tipo de bloque">
-        {kinds.map(([value, label]) => <button key={value} type="button" className={kind === value ? "button primary" : "button secondary"}
-          aria-pressed={kind === value} disabled={pending} onClick={() => { setKind(value); setError(""); }}>{label}</button>)}
-      </div>
+      {kind === "heading" && <>
+        <label>Texto del encabezado<input name="title" required maxLength={180} readOnly={pending} /></label>
+        <label>Nivel<select name="level" defaultValue="2" disabled={pending}>
+          <option value="2">Título de sección (H2)</option><option value="3">Subsección (H3)</option>
+        </select></label>
+      </>}
+      {(kind === "video" || kind === "embed" || kind === "newsletter") && <>
+        <label>Título<input name="title" required maxLength={180} readOnly={pending} /></label>
+        <label>{kind === "newsletter" ? "URL del formulario de suscripción" : "URL"}
+          <input name="url" type="url" required maxLength={2048} placeholder="https://…" readOnly={pending} />
+        </label>
+        {kind !== "video" && <label>Descripción<textarea name="description" rows={3} maxLength={500} readOnly={pending} /></label>}
+      </>}
+      {kind === "table" && <>
+        <label>Pie de tabla<input name="caption" maxLength={500} readOnly={pending} /></label>
+        <label>Datos de la tabla<textarea name="table" required rows={8} maxLength={35000} readOnly={pending}
+          aria-describedby="studio-table-help" placeholder={"Concepto | Definición\nLatencia | Tiempo de respuesta"} /></label>
+        <p id="studio-table-help">La primera línea contiene los encabezados. Separa las columnas con | o pega celdas de una hoja de cálculo.</p>
+      </>}
       {kind === "figure" && <>
         <label>Buscar imagen publicada en Hygraph
           <input type="search" value={search} maxLength={120} disabled={pending} onChange={(event) => setSearch(event.target.value)} />

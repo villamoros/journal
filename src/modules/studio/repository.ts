@@ -2,6 +2,7 @@ import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
 
 import type { GraphqlExecutor } from "@/modules/editorial/articles/article-repository";
+import { journalBlockMarker } from "@/modules/editorial/articles/journal-block";
 import { waitForEditorialRevision } from "@/modules/editorial/articles/article-revision";
 import { draftEdition, draftListItem, studioId, studioImage, studioSection, StudioError, type DraftEdition, type StudioCommand, type StudioSection } from "./contracts";
 import { plainParagraphs, richTextPlainText } from "./rich-text";
@@ -38,7 +39,7 @@ function bodyChanges(draft: DraftEdition, sections: StudioSection[]) {
   for (const section of sections) {
     const matches = draft.bodyBlocks.filter((block) => block.anchorId === section.anchorId);
     const current = matches[0];
-    if (!richTextPlainText(section.content).trim()) throw new StudioError(422, "section_empty");
+    if (!section.heading.trim() && !richTextPlainText(section.content).trim()) throw new StudioError(422, "section_empty");
     const data = { heading: section.heading.trim() || null, headingLevel: section.headingLevel, content: section.content };
     if (current) {
       if (matches.length !== 1 || !editableTextSection(current)) throw new StudioError(409, "section_read_only");
@@ -90,7 +91,8 @@ export function createStudioRepository(execute: GraphqlExecutor) {
           ... on FigureBlock { id ${includeText ? "assets: asset { id url fileName } alt caption" : ""} }
           ... on CodeBlock { id ${includeText ? "code title language" : ""} }
           ... on QuoteBlock { id ${includeText ? "quote attribution" : ""} }
-          ... on CalloutBlock { id } ... on TableBlock { id }
+          ... on CalloutBlock { id ${includeText ? "title content { raw }" : ""} }
+          ... on TableBlock { id ${includeText ? "caption accessibleSummary data" : ""} }
         }
         published: documentInStages(stages: [PUBLISHED], includeCurrent: false) { updatedAt publishedAt }
       }
@@ -145,8 +147,11 @@ export function createStudioRepository(execute: GraphqlExecutor) {
     if (expected !== input.revision) throw new StudioError(409, "revision_conflict");
     const where = { id: input.id, updatedAt: input.revision };
     if (input.action === "insertBlock") {
-      if (draft.bodyBlocks.length >= 50) throw new StudioError(422, "section_limit");
+      if (draft.bodyBlocks.length + (input.splitAt ? 2 : 1) > 50) throw new StudioError(422, "section_limit");
       if (input.after && !draft.bodyBlocks.some(({ id }) => id === input.after)) throw new StudioError(409, "revision_conflict");
+      const source = input.splitAt ? draft.bodyBlocks.find(({ id }) => id === input.after) : undefined;
+      const text = source ? editableTextSection(source) : null;
+      if (input.splitAt && (!text || input.splitAt >= text.content.children.length)) throw new StudioError(409, "section_read_only");
       const block = input.block;
       const position = input.after ? { after: input.after } : undefined;
       let entry;
@@ -157,12 +162,30 @@ export function createStudioRepository(execute: GraphqlExecutor) {
         entry = { FigureBlock: { position, data: { alt: block.alt, caption: block.caption, asset: { connect: [{ id: block.assetId }] } } } };
       } else if (block.kind === "quote") {
         entry = { QuoteBlock: { position, data: { quote: block.quote, attribution: block.attribution } } };
-      } else {
+      } else if (block.kind === "code") {
         entry = { CodeBlock: { position, data: { code: block.code, title: block.title, language: block.language } } };
+      } else if (block.kind === "heading") {
+        entry = { TextSection: { position, data: { anchorId: `section-${uuidv7()}`, heading: block.title,
+          headingLevel: block.level, content: plainParagraphs("") } } };
+      } else if (block.kind === "table") {
+        entry = { TableBlock: { position, data: { caption: block.caption, data: block.data } } };
+      } else {
+        entry = { CalloutBlock: { position, data: { title: journalBlockMarker, content: plainParagraphs(JSON.stringify(block)) } } };
+      }
+      const bodyBlocks: Record<string, unknown> = { create: [entry] };
+      if (source && text && input.splitAt) {
+        const before = { children: text.content.children.slice(0, input.splitAt) };
+        const after = { children: text.content.children.slice(input.splitAt) };
+        bodyBlocks.update = [{ TextSection: { where: { id: source.id }, data: { content: before } } }];
+        // Both insert at the same anchor. The second insert goes immediately after the source.
+        bodyBlocks.create = [
+          { TextSection: { position, data: { anchorId: `section-${uuidv7()}`, headingLevel: 2, content: after } } },
+          entry,
+        ];
       }
       const result = await execute(`mutation StudioInsertBlock($id: ID!, $data: ArticleEditionUpdateInput!) {
         result: updateArticleEdition(where: { id: $id }, data: $data) { updatedAt }
-      }`, { id: input.id, data: { bodyBlocks: { create: [entry] } } });
+      }`, { id: input.id, data: { bodyBlocks } });
       return z.object({ result: z.object({ updatedAt: draftEdition.shape.updatedAt }) }).parse(result).result.updatedAt;
     }
     if (input.action === "save") {

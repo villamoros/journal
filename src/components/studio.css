@@ -264,6 +264,7 @@
 .studio-manuscript textarea::placeholder { color: var(--muted); opacity: 1; }
 .studio-manuscript-section { min-width: 0; margin-top: 20px; padding-top: 10px; border-top: 1px solid var(--line); }
 .studio-manuscript-section > h2 { margin: 24px 0 0; font: 400 clamp(26px, 4vw, 36px)/1.12 var(--serif); overflow-wrap: anywhere; }
+.studio-manuscript-section > h3 { margin: 24px 0 0; font: 400 clamp(22px, 3vw, 29px)/1.2 var(--serif); overflow-wrap: anywhere; }
 .studio-manuscript-footer { display: flex; align-items: center; justify-content: space-between; gap: 7px; margin-top: 18px; padding-top: 9px; border-top: 1px solid var(--line); font-size: .83rem; color: var(--muted); }
 .studio-manuscript-footer > span { margin-left: auto; }
 .studio-manuscript-item, .studio-manuscript-media { min-width: 0; }
@@ -271,7 +272,29 @@
 .studio-manuscript-media figure, .studio-manuscript-media blockquote { margin-inline: 0; }
 .studio-manuscript-media img { width: 100%; height: auto; }
 .studio-manuscript-media pre { overflow-x: auto; }
-.studio-insert-block { color: var(--accent); }
+.studio-insert-point { position: relative; margin-block: 8px; min-height: 22px; }
+.studio-insert-point > summary {
+  width: 32px; height: 32px; display: grid; place-items: center; list-style: none;
+  border-radius: 50%; border: 1px solid var(--line); color: var(--accent); background: var(--paper); cursor: pointer;
+  font: 20px/1 sans-serif;
+}
+.studio-insert-point > summary::-webkit-details-marker { display: none; }
+.studio-insert-point[open] > summary { border-color: var(--accent); }
+.studio-rich-content { position: relative; }
+.studio-caret-insert { position: absolute; z-index: 3; display: none; inset-inline: 0; pointer-events: none; }
+.studio-rich-content:focus-within .studio-caret-insert { display: block; }
+.studio-caret-insert .studio-insert-point { min-height: 0; margin-block: 0; }
+.studio-caret-insert summary, .studio-caret-insert .studio-insert-options { pointer-events: auto; }
+.studio-caret-insert .studio-insert-options { box-shadow: 0 7px 22px #21190f29; }
+@media (max-width: 899px) { .studio-caret-insert { inset-inline-start: -16px; } }
+.studio-insert-options {
+  display: flex; flex-wrap: wrap; gap: 3px; margin-top: 6px; max-width: 100%; padding: 6px;
+  background: var(--paper); border: 1px solid var(--line); border-radius: 9px;
+}
+@media (min-width: 900px) {
+  .studio-insert-point { margin-inline-start: -46px; }
+  .studio-insert-options { margin-inline-start: 46px; }
+}
 .studio-code-input { font-family: var(--mono, monospace); }
 .studio-writing-drawer {
   position: fixed; inset: 0 0 0 auto; width: min(100%, 440px); height: 100dvh; max-width: none; max-height: none; margin: 0;

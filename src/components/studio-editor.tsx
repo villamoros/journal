@@ -8,7 +8,7 @@ import { studioSections, type DraftEdition, type StudioBlockInput, type StudioCo
 import { plainParagraphs, richTextPlainText } from "@/modules/studio/rich-text";
 import { ArrowUpRight, CheckSquare, Edit, Menu, Settings } from "./icons";
 import { StudioRichEditor } from "./studio-rich-editor";
-import { StudioBlockComposer } from "./studio-block-composer";
+import { StudioBlockComposer, studioBlockKinds } from "./studio-block-composer";
 import { EditorialMediaBlock } from "./editorial-media-block";
 
 const messages: Record<string, string> = {
@@ -107,7 +107,11 @@ export function StudioEditor({ edition, summary, sections, initialAnchor, bodyRe
     seoTitle: edition.seoTitle ?? "", seoDescription: edition.seoDescription ?? "", summary: summary ?? "",
   }));
   const [saved, setSaved] = useState(form);
-  const [body, setBody] = useState(() => sections.length ? sections : [newSection(initialAnchor)]);
+  const [body, setBody] = useState(() => {
+    const lastAnchor = edition.bodyBlocks.at(-1)?.anchorId;
+    return lastAnchor && sections.some(({ anchorId }) => anchorId === lastAnchor)
+      ? sections : [...sections, newSection(initialAnchor)];
+  });
   const [savedBody, setSavedBody] = useState(sections);
   const [lastSaved, setLastSaved] = useState<string | null>(null);
   const [revision, setRevision] = useState(edition.updatedAt);
@@ -121,7 +125,7 @@ export function StudioEditor({ edition, summary, sections, initialAnchor, bodyRe
   const [refreshing, startRefresh] = useTransition();
   const [focusMode, setFocusMode] = useState(false);
   const [panel, setPanel] = useState<"outline" | "settings">("settings");
-  const [insertAt, setInsertAt] = useState<{ after?: string } | null>(null);
+  const [insertAt, setInsertAt] = useState<{ after?: string; splitAt?: number; kind: StudioBlockInput["kind"] } | null>(null);
   const drawer = useRef<HTMLDialogElement>(null);
   const writing = useRef<HTMLDivElement>(null);
   const subtitle = useRef<HTMLTextAreaElement>(null);
@@ -166,7 +170,7 @@ export function StudioEditor({ edition, summary, sections, initialAnchor, bodyRe
       }
       return;
     }
-    if (bodyReady && changedSections.some((section) => !richTextPlainText(section.content).trim())) {
+    if (bodyReady && changedSections.some((section) => !section.heading.trim() && !richTextPlainText(section.content).trim())) {
       setMessage("Escribe el texto de las secciones nuevas o quítalas antes de guardar.");
       return;
     }
@@ -204,7 +208,7 @@ export function StudioEditor({ edition, summary, sections, initialAnchor, bodyRe
 
   useEffect(() => {
     if (!writable || !valid || status !== "ready" || releasePending || (!metadataDirty && (!bodyReady || !changedSections.length))) return;
-    if (bodyReady && changedSections.some((section) => !richTextPlainText(section.content).trim())) return;
+    if (bodyReady && changedSections.some((section) => !section.heading.trim() && !richTextPlainText(section.content).trim())) return;
     const timer = window.setTimeout(() => void save(), 1200);
     return () => window.clearTimeout(timer);
   }, [bodyReady, changedSections, metadataDirty, releasePending, save, status, valid, writable]);
@@ -325,7 +329,7 @@ export function StudioEditor({ edition, summary, sections, initialAnchor, bodyRe
     locked.current = true;
     setReleasing(true);
     try {
-      const result = await send({ action: "insertBlock", id: edition.id, revision, after: insertAt.after, block });
+      const result = await send({ action: "insertBlock", id: edition.id, revision, after: insertAt.after, splitAt: insertAt.splitAt, block });
       if (!result.revision) throw new Error("missing_result");
       setRevision(result.revision);
       setInsertAt(null);
@@ -340,21 +344,37 @@ export function StudioEditor({ edition, summary, sections, initialAnchor, bodyRe
     }
   }
 
-  function renderSection(section: StudioSection, index: number) {
+  function renderSection(section: StudioSection, index: number, blockId?: string) {
+    const Heading = section.headingLevel === 3 ? "h3" : "h2";
     return <section id={`editor-${section.anchorId}`} key={section.anchorId}
       className="studio-manuscript-section" aria-label={`Sección ${index + 1}`}>
-      {section.heading.trim() && <h2>{section.heading.trim()}</h2>}
+      {section.heading.trim() && <Heading>{section.heading.trim()}</Heading>}
       <StudioRichEditor value={section.content} readOnly={readOnly} label={body.length === 1 ? "Cuerpo del artículo" : `Texto de la sección ${index + 1}`}
+        renderInsert={blockId ? (splitAt) => insertButton(blockId, splitAt) : undefined}
         onChange={(content) => patchSection(section.anchorId, { content })} />
     </section>;
   }
 
-  function insertButton(after?: string) {
+  function insertButton(after?: string, splitAt?: number) {
     if (!writable || !bodyReady) return null;
-    return <button type="button" className="studio-writing-tool studio-insert-block" disabled={blocked}
-      title={blocked ? "Guarda los cambios antes de insertar" : undefined} onClick={() => setInsertAt({ after })}>
-      <span aria-hidden="true">＋</span> Insertar bloque
-    </button>;
+    return <details name="studio-insert-points" className="studio-insert-point" onKeyDown={(event) => {
+      if (event.key !== "Escape" || !event.currentTarget.open) return;
+      event.currentTarget.open = false;
+      event.currentTarget.querySelector("summary")?.focus();
+    }}>
+      <summary aria-label={splitAt ? "Insertar después de este párrafo" : "Insertar bloque"} title="Insertar bloque">
+        <span aria-hidden="true">＋</span>
+      </summary>
+      <div className="studio-insert-options" role="group" aria-label="Bloques del artículo">
+        {studioBlockKinds.map(([kind, label]) => <button key={kind} type="button" className="studio-writing-tool"
+          aria-haspopup="dialog" disabled={releasePending || status === "conflict"} onClick={(event) => {
+            const menu = event.currentTarget.closest("details");
+            menu?.querySelector("summary")?.focus();
+            if (menu) menu.open = false;
+            setInsertAt({ after, splitAt, kind });
+          }}>{label}</button>)}
+      </div>
+    </details>;
   }
 
   const statusText = status === "saving" ? "Guardando…" : status === "conflict" ? "Conflicto de versiones"
@@ -412,17 +432,18 @@ export function StudioEditor({ edition, summary, sections, initialAnchor, bodyRe
           }} />
         {edition.bodyBlocks.map((block, index) => {
           const text = block.anchorId ? sectionByAnchor.get(block.anchorId) : undefined;
-          const media = ["FigureBlock", "QuoteBlock", "CodeBlock"].includes(block.__typename);
+          const media = ["FigureBlock", "QuoteBlock", "CodeBlock", "CalloutBlock", "TableBlock"].includes(block.__typename);
           return <div key={block.id} className="studio-manuscript-item">
-            {text ? renderSection(text.section, text.index) : media
-              ? <div className="studio-manuscript-media"><EditorialMediaBlock block={{ ...block, asset: block.assets?.[0], caption: block.caption ?? block.title }} /></div>
+            {text ? renderSection(text.section, text.index, block.id) : media
+              ? <div className="studio-manuscript-media"><EditorialMediaBlock preview english={language === "en"}
+                block={{ ...block, asset: block.assets?.[0], caption: block.caption ?? block.title }} /></div>
               : <p className="studio-muted">Bloque existente · {block.__typename}</p>}
             {index < edition.bodyBlocks.length - 1 && insertButton(block.id)}
           </div>;
         })}
         {body.map((section, index) => storedAnchors.has(section.anchorId) ? null : renderSection(section, index))}
+        {insertButton()}
         <footer className="studio-manuscript-footer">
-          {insertButton()}
           {writable && <button type="button" className="studio-writing-tool" disabled={releasePending || body.length >= 20}
             onClick={addSection}><span aria-hidden="true">＋</span> Añadir sección</button>}
           <span>{wordCount} {wordCount === 1 ? "palabra" : "palabras"}</span>
@@ -431,7 +452,7 @@ export function StudioEditor({ edition, summary, sections, initialAnchor, bodyRe
       {recovery && <label className="studio-fields">Copia recuperada<textarea readOnly rows={8}
         value={[...fields.map(([name, label]) => `${label}\n${recovery[name]}`), recoveredText].join("\n\n")} /></label>}
     </div>
-    {insertAt && <StudioBlockComposer onInsert={insertBlock} onClose={() => setInsertAt(null)} />}
+    {insertAt && <StudioBlockComposer kind={insertAt.kind} onInsert={insertBlock} onClose={() => setInsertAt(null)} />}
     <dialog ref={drawer} className="studio-writing-drawer" aria-labelledby="studio-writing-panel-title" onClose={() => setAction(null)}>
       <div className="studio-drawer-heading">
         <h2 id="studio-writing-panel-title">{panel === "outline" ? "Índice del artículo" : "Ajustes editoriales"}</h2>
@@ -443,8 +464,8 @@ export function StudioEditor({ edition, summary, sections, initialAnchor, bodyRe
             <button type="button" className="studio-writing-tool" onClick={() => goToSection(section.anchorId)}>
               {section.heading.trim() || (body.length === 1 ? "Cuerpo del artículo" : `Sección ${index + 1}`)}
             </button>
-            {section.content.children.some(({ type }) => type !== "paragraph") && <ul>
-              {section.content.children.filter(({ type }) => type !== "paragraph").map((heading, headingIndex) => {
+            {section.content.children.some(({ type }) => type.startsWith("heading-")) && <ul>
+              {section.content.children.filter(({ type }) => type.startsWith("heading-")).map((heading, headingIndex) => {
                 const title = richTextPlainText({ children: [heading] }).trim();
                 return title && <li key={headingIndex} data-level={heading.type}>
                   <button type="button" className="studio-writing-tool" onClick={() => goToSection(section.anchorId, headingIndex)}>{title}</button>

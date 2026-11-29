@@ -43,7 +43,7 @@ export async function editorialMetadata(locale: ArticleLocale, slug: string): Pr
   };
 }
 
-function ArticleBlock({ block, anchor }: { block: EditorialBlock; anchor: string }) {
+function ArticleBlock({ block, anchor, english }: { block: EditorialBlock; anchor: string; english: boolean }) {
   switch (block.__typename) {
     case "TextSection": {
       const Heading = block.headingLevel === 3 ? "h3" : "h2";
@@ -51,25 +51,11 @@ function ArticleBlock({ block, anchor }: { block: EditorialBlock; anchor: string
         <EditorialRichText raw={block.content?.raw} nestedHeadings={Boolean(block.heading)} /></section>;
     }
     case "CalloutBlock":
-      return <aside className="editorial-callout">{block.title ? <strong>{block.title}</strong> : null}<EditorialRichText raw={block.content?.raw} /></aside>;
     case "FigureBlock":
     case "CodeBlock":
     case "QuoteBlock":
-      return <EditorialMediaBlock block={block} />;
-    case "TableBlock": {
-      if (!block.data || typeof block.data !== "object") return null;
-      const { headers, rows } = block.data as Record<string, unknown>;
-      if (!Array.isArray(headers) || !headers.length || !headers.every((cell) => typeof cell === "string") || !Array.isArray(rows)) return null;
-      const validRows = rows.filter((row): row is string[] => Array.isArray(row) && row.length === headers.length && row.every((cell) => typeof cell === "string"));
-      return <div className="editorial-table">
-        {block.accessibleSummary ? <p id={anchor}>{block.accessibleSummary}</p> : null}
-        <table aria-describedby={block.accessibleSummary ? anchor : undefined}>
-          {block.caption ? <caption>{block.caption}</caption> : null}
-          <thead><tr>{headers.map((cell, index) => <th key={index} scope="col">{cell}</th>)}</tr></thead>
-          <tbody>{validRows.map((row, index) => <tr key={index}>{row.map((cell, column) => <td key={column}>{cell}</td>)}</tr>)}</tbody>
-        </table>
-      </div>;
-    }
+    case "TableBlock":
+      return <EditorialMediaBlock block={block} anchor={anchor} english={english} />;
     default: return null;
   }
 }
@@ -153,7 +139,7 @@ export function EditorialArticle({ locale, article, related = [], preview = fals
         </aside>
         <article className="article-body">
           {article.summary ? <div className="article-summary"><CheckSquare /><div><EditorialRichText raw={article.summary.raw} /></div></div> : null}
-          {article.bodyBlocks.map((block, index) => <ArticleBlock key={block.id} block={block} anchor={anchors[index]} />)}
+          {article.bodyBlocks.map((block, index) => <ArticleBlock key={block.id} block={block} anchor={anchors[index]} english={!es} />)}
           {preview ? null : <ReadingControls article={readerArticle} trackable={article.bodyBlocks.length > 0} />}
           {!alternate && !preview ? <p className="editorial-translation-note">{es ? "Este artículo aún no está disponible en inglés." : "This article is not yet available in Spanish."}</p> : null}
           {preview ? null : <CommunityDiscussions locale={locale} source={{ view: "article", slug: article.slug }} />}

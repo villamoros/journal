@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { EditorialRichText } from "@/components/editorial-rich-text";
+import { journalBlockMarker, readJournalBlock, videoEmbed } from "@/modules/editorial/articles/journal-block";
 import type { GraphqlExecutor } from "@/modules/editorial/articles/article-repository";
 import { studioCommand } from "./contracts";
 import { createStudioRepository, editableTextSection, plainSummary } from "./repository";
@@ -19,6 +20,28 @@ const save = { action: "save", id: draft.id, revision, title: "Otra arquitectura
 const release = { id: draft.id, slug: draft.slug, locale: "es" } as const;
 
 describe("Studio editorial repository", () => {
+  it("keeps both parts of a text section when inserting a newsletter between paragraphs", async () => {
+    const source = { ...draft.bodyBlocks[0], anchorId: "seccion", heading: "Introducción",
+      headingLevel: 2, content: { raw: plainParagraphs("Antes\nDespués") } };
+    const execute = vi.fn<GraphqlExecutor>()
+      .mockResolvedValueOnce({ articleEdition: { ...draft, bodyBlocks: [source] } })
+      .mockResolvedValueOnce({ result: { updatedAt: newer } });
+    const block = { kind: "newsletter", title: "Newsletter", description: "", url: "https://example.org/suscripciones" } as const;
+    await expect(createStudioRepository(execute).mutate({
+      action: "insertBlock", id: draft.id, revision, after: source.id, splitAt: 1, block,
+    })).resolves.toBe(newer);
+    expect(execute.mock.calls[1][1]).toMatchObject({ data: { bodyBlocks: {
+      update: [{ TextSection: { where: { id: source.id }, data: { content: plainParagraphs("Antes") } } }],
+      create: [
+        { TextSection: { position: { after: source.id }, data: { content: plainParagraphs("Después") } } },
+        { CalloutBlock: { position: { after: source.id }, data: { title: journalBlockMarker, content: plainParagraphs(JSON.stringify(block)) } } },
+      ],
+    } } });
+    expect(readJournalBlock(journalBlockMarker, plainParagraphs(JSON.stringify(block)))).toEqual(block);
+    expect(videoEmbed("https://youtu.be/aqz-KE-bpKQ")).toBe("https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ");
+    expect(videoEmbed("https://www.youtube.com.example.org/watch?v=aqz-KE-bpKQ")).toBeUndefined();
+  });
+
   it("guards the write itself against a revision change after the initial read", async () => {
     const execute = vi.fn<GraphqlExecutor>().mockResolvedValueOnce({ articleEdition: draft })
       .mockResolvedValueOnce({ result: { edges: [] } });
