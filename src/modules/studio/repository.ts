@@ -2,7 +2,9 @@ import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
 
 import type { GraphqlExecutor } from "@/modules/editorial/articles/article-repository";
-import { draftEdition, draftListItem, studioId, studioSection, StudioError, type DraftEdition, type StudioCommand, type StudioSection } from "./contracts";
+import { waitForEditorialRevision } from "@/modules/editorial/articles/article-revision";
+import { draftEdition, draftListItem, studioId, studioImage, studioSection, StudioError, type DraftEdition, type StudioCommand, type StudioSection } from "./contracts";
+import { plainParagraphs, richTextPlainText } from "./rich-text";
 
 const listFields = "id slug language title updatedAt publishedAt";
 const fieldNames = z.array(z.object({ name: z.string() }));
@@ -22,15 +24,11 @@ export function plainSummary(raw: unknown): string | null {
   return lines.join("\n");
 }
 
-function paragraphs(text: string) {
-  return { children: text.split(/\r?\n/).map((line) => ({ type: "paragraph", children: [{ text: line }] })) };
-}
-
 export function editableTextSection(block: DraftEdition["bodyBlocks"][number]): StudioSection | null {
   if (block.__typename !== "TextSection") return null;
-  const text = block.content ? plainSummary(block.content.raw) : "";
   return studioSection.safeParse({
-    anchorId: block.anchorId, heading: block.heading ?? "", headingLevel: block.headingLevel ?? 2, text,
+    anchorId: block.anchorId, heading: block.heading ?? "", headingLevel: block.headingLevel ?? 2,
+    content: block.content ? block.content.raw : plainParagraphs(""),
   }).data ?? null;
 }
 
@@ -40,8 +38,8 @@ function bodyChanges(draft: DraftEdition, sections: StudioSection[]) {
   for (const section of sections) {
     const matches = draft.bodyBlocks.filter((block) => block.anchorId === section.anchorId);
     const current = matches[0];
-    if (!section.text.trim()) throw new StudioError(422, "section_empty");
-    const data = { heading: section.heading.trim(), headingLevel: section.headingLevel, content: paragraphs(section.text.trim()) };
+    if (!richTextPlainText(section.content).trim()) throw new StudioError(422, "section_empty");
+    const data = { heading: section.heading.trim() || null, headingLevel: section.headingLevel, content: section.content };
     if (current) {
       if (matches.length !== 1 || !editableTextSection(current)) throw new StudioError(409, "section_read_only");
       update.push({ TextSection: { where: { id: current.id }, data } });
@@ -89,11 +87,22 @@ export function createStudioRepository(execute: GraphqlExecutor) {
         ${listFields} routeKey dek excerpt seoTitle seoDescription summary { raw }
         bodyBlocks {
           __typename ... on TextSection { id ${includeText ? "anchorId heading headingLevel content { raw }" : ""} }
-          ... on FigureBlock { id } ... on CalloutBlock { id } ... on CodeBlock { id } ... on QuoteBlock { id } ... on TableBlock { id }
+          ... on FigureBlock { id ${includeText ? "assets: asset { id url fileName } alt caption" : ""} }
+          ... on CodeBlock { id ${includeText ? "code title language" : ""} }
+          ... on QuoteBlock { id ${includeText ? "quote attribution" : ""} }
+          ... on CalloutBlock { id } ... on TableBlock { id }
         }
         published: documentInStages(stages: [PUBLISHED], includeCurrent: false) { updatedAt publishedAt }
       }
     }`, { id })).articleEdition;
+  }
+
+  async function images(search: string) {
+    return z.object({ assets: z.array(studioImage) }).parse(await execute(`query StudioImages($search: String!) {
+      assets(stage: PUBLISHED, first: 30, orderBy: createdAt_DESC, where: { fileName_contains: $search, mimeType_starts_with: "image/" }) {
+        id url fileName
+      }
+    }`, { search })).assets;
   }
 
   async function create(input: Extract<StudioCommand, { action: "create" }>) {
@@ -127,11 +136,35 @@ export function createStudioRepository(execute: GraphqlExecutor) {
   async function mutate(input: Exclude<StudioCommand, { action: "create" }>) {
     const sections = input.action === "save" ? input.sections : undefined;
     if (sections?.length && !await bodyReady()) throw new StudioError(422, "body_schema_unavailable");
-    const draft = await get(input.id, Boolean(sections?.length));
+    const draft = input.action === "insertBlock"
+      ? await waitForEditorialRevision(() => get(input.id, true), input.revision)
+      : await get(input.id, Boolean(sections?.length));
+    if (!draft && input.action === "insertBlock") throw new StudioError(409, "revision_conflict");
     if (!draft) throw new StudioError(404, "draft_missing");
     const expected = input.action === "unpublish" ? draft.published[0]?.updatedAt : draft.updatedAt;
     if (expected !== input.revision) throw new StudioError(409, "revision_conflict");
     const where = { id: input.id, updatedAt: input.revision };
+    if (input.action === "insertBlock") {
+      if (draft.bodyBlocks.length >= 50) throw new StudioError(422, "section_limit");
+      if (input.after && !draft.bodyBlocks.some(({ id }) => id === input.after)) throw new StudioError(409, "revision_conflict");
+      const block = input.block;
+      const position = input.after ? { after: input.after } : undefined;
+      let entry;
+      if (block.kind === "figure") {
+        const { asset } = z.object({ asset: z.object({ mimeType: z.string().nullable() }).nullable() }).parse(await execute(
+          `query StudioImage($id: ID!) { asset(stage: PUBLISHED, where: { id: $id }) { mimeType } }`, { id: block.assetId }));
+        if (!asset?.mimeType?.startsWith("image/")) throw new StudioError(422, "image_unavailable");
+        entry = { FigureBlock: { position, data: { alt: block.alt, caption: block.caption, asset: { connect: [{ id: block.assetId }] } } } };
+      } else if (block.kind === "quote") {
+        entry = { QuoteBlock: { position, data: { quote: block.quote, attribution: block.attribution } } };
+      } else {
+        entry = { CodeBlock: { position, data: { code: block.code, title: block.title, language: block.language } } };
+      }
+      const result = await execute(`mutation StudioInsertBlock($id: ID!, $data: ArticleEditionUpdateInput!) {
+        result: updateArticleEdition(where: { id: $id }, data: $data) { updatedAt }
+      }`, { id: input.id, data: { bodyBlocks: { create: [entry] } } });
+      return z.object({ result: z.object({ updatedAt: draftEdition.shape.updatedAt }) }).parse(result).result.updatedAt;
+    }
     if (input.action === "save") {
       const data: Record<string, unknown> = {
         title: input.title, dek: input.dek || null, excerpt: input.excerpt || null,
@@ -139,7 +172,7 @@ export function createStudioRepository(execute: GraphqlExecutor) {
       };
       if (input.summary !== undefined) {
         if (draft.summary && plainSummary(draft.summary.raw) === null) throw new StudioError(422, "formatted_summary");
-        data.summary = input.summary ? paragraphs(input.summary) : null;
+        data.summary = input.summary ? plainParagraphs(input.summary) : null;
       }
       if (sections?.length) {
         data.bodyBlocks = bodyChanges(draft, sections);
@@ -199,5 +232,5 @@ export function createStudioRepository(execute: GraphqlExecutor) {
     }`, {}));
   }
 
-  return { list, get, create, mutate, library, bodyReady };
+  return { list, get, create, mutate, library, bodyReady, images };
 }

@@ -65,19 +65,19 @@ function load(userId: string) {
   loading.set(userId, requestInProgress);
 }
 
-export function useReaderState() {
+export function useReaderState(enabled = true) {
   const { isLoaded, userId } = useAuth();
   const key = isLoaded && userId ? userId : null;
   const getSnapshot = useCallback(() => key ? snapshots.get(key) : undefined, [key]);
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, serverSnapshot);
 
   useEffect(() => {
-    if (!key) return;
+    if (!enabled || !key) return;
     const refresh = () => load(key);
     refresh();
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
-  }, [key]);
+  }, [enabled, key]);
 
   const update = useCallback((command: ReaderCommand) => {
     if (!key) return Promise.resolve(false);

@@ -20,6 +20,7 @@ export type EditorialSchema = {
   textSectionReady: boolean;
   groupEditions: boolean;
   codeCaption: "caption" | "title";
+  codeLanguage?: boolean;
 };
 
 const names = z.array(z.object({ name: z.string() }));
@@ -50,6 +51,7 @@ export async function readEditorialSchema(execute: GraphqlExecutor): Promise<Edi
     textSectionReady: ["anchorId", "heading", "headingLevel", "content"].every((field) => section.has(field)),
     groupEditions: data.group?.fields.some(({ name }) => name === "editions") ?? false,
     codeCaption: data.code?.fields.some(({ name }) => name === "caption") ? "caption" : "title",
+    ...(data.code?.fields.some(({ name }) => name === "language") && { codeLanguage: true }),
   };
 }
 
@@ -243,9 +245,10 @@ const asset = z.object({ url: assetUrl }).nullish();
 const richText = z.object({ raw: z.unknown() }).nullish();
 const blockSchema = z.object({
   __typename: z.string(), id: z.string(), anchorId: nullableText, heading: nullableText,
-  headingLevel: z.number().nullish(), content: richText, asset, alt: nullableText,
+  headingLevel: z.number().nullish(), content: richText,
+  asset: z.union([z.array(asset).transform((items) => items[0]), asset]), alt: nullableText,
   caption: nullableText, title: nullableText, code: nullableText, quote: nullableText,
-  attribution: nullableText, data: z.unknown().optional(), accessibleSummary: nullableText,
+  attribution: nullableText, language: nullableText, data: z.unknown().optional(), accessibleSummary: nullableText,
 });
 const detailSchema = articleSummarySchema.extend({
   language: z.string(), dek: nullableText, summary: richText,
@@ -258,6 +261,8 @@ const detailSchema = articleSummarySchema.extend({
 
 export async function getEditorialArticleDetail(locale: ArticleLocale, slug: string, execute: GraphqlExecutor, schema: EditorialSchema, stage: "PUBLISHED" | "DRAFT" = "PUBLISHED"): Promise<ArticleDetail | null> {
   const localeArgument = providerLocale(locale, schema);
+  const figureLocales = [...new Set([localeArgument, ...schema.locales].filter(Boolean))].join(", ");
+  const figureAsset = figureLocales ? `asset(forceParentLocale: false, locales: [${figureLocales}])` : "asset";
   const otherLanguage = schema.languages.find((value) => value.toLowerCase() === (locale === "es" ? "en" : "es"));
   const has = (field: string) => schema.fields.has(field);
   const result = await execute(`query EditorialArticleDetail($routeKey: String!) {
@@ -267,9 +272,9 @@ export async function getEditorialArticleDetail(locale: ArticleLocale, slug: str
       bodyBlocks {
         __typename
         ... on TextSection { id ${schema.textSectionReady ? "anchorId heading headingLevel content { raw }" : ""} }
-        ... on FigureBlock { id asset { url } alt caption }
+        ... on FigureBlock { id ${figureAsset} { url } alt caption }
         ... on CalloutBlock { id title content { raw } }
-        ... on CodeBlock { id code caption: ${schema.codeCaption} }
+        ... on CodeBlock { id code caption: ${schema.codeCaption} ${schema.codeLanguage ? "language" : ""} }
         ... on QuoteBlock { id quote attribution }
         ... on TableBlock { id caption accessibleSummary data }
       }

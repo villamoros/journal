@@ -14,7 +14,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="es" suppressHydrationWarning>
+    <html lang="es" data-scroll-behavior="smooth" suppressHydrationWarning>
       <body>
         <script dangerouslySetInnerHTML={{ __html: `(function(){var p=matchMedia('(prefers-color-scheme: dark)').matches;document.documentElement.dataset.theme=p?'ink':'paper';document.documentElement.style.colorScheme=p?'dark':'light'})()` }} />
         <ClerkProvider signInUrl="/sign-in" signUpUrl="/sign-up" telemetry={false}>

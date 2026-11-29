@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
@@ -22,16 +23,19 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
     <p className="studio-panel" role="status">No se pudo cargar el borrador de Hygraph.</p>
     <Link href="/admin/editorial">← Volver a Editorial</Link>
   </StudioShell>;
-  if (!result.data) notFound();
+  if (!result.data) return <StudioShell title="Borrador no disponible" active="/admin/editorial">
+    <p className="studio-panel" role="status">El borrador ya no está disponible en Hygraph.</p>
+    <Link href="/admin/editorial">← Volver a Editorial</Link>
+  </StudioShell>;
   const { summary, bodyBlocks, ...edition } = result.data;
   const sections = bodyBlocks.flatMap((block) => {
     const section = editableTextSection(block);
     return section ? [section] : [];
   });
-  return <StudioShell title="Editor de artículo" description={edition.title} active="/admin/editorial">
-    <Link href="/admin/editorial">← Volver a Editorial</Link>
+  return <StudioShell title="Editor de artículo" active="/admin/editorial" writing>
     <StudioEditor key={`${edition.id}:${edition.updatedAt}`}
-      edition={{ ...edition, bodyBlocks: bodyBlocks.map(({ id, heading, __typename }) => ({ id, heading, __typename })) }}
-      summary={summary ? plainSummary(summary.raw) : ""} sections={sections} bodyReady={bodyReady} writable={access.write} />
+      edition={{ ...edition, bodyBlocks }}
+      summary={summary ? plainSummary(summary.raw) : ""} sections={sections}
+      initialAnchor={`section-${randomUUID()}`} bodyReady={bodyReady} writable={access.write} />
   </StudioShell>;
 }

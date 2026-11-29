@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
+import { EditorialRichText } from "@/components/editorial-rich-text";
 import type { GraphqlExecutor } from "@/modules/editorial/articles/article-repository";
-import { createStudioRepository, plainSummary } from "./repository";
+import { studioCommand } from "./contracts";
+import { createStudioRepository, editableTextSection, plainSummary } from "./repository";
+import { fromEditorDocument, plainParagraphs, toEditorDocument } from "./rich-text";
 
 const revision = "2026-11-25T14:00:00.000Z";
 const newer = "2026-11-25T14:03:00.000Z";
@@ -56,7 +61,7 @@ describe("Studio editorial repository", () => {
       .mockResolvedValueOnce({ section: { fields: shape }, create: { inputFields: shape } })
       .mockResolvedValueOnce({ articleEdition: { ...draft, bodyBlocks: [{ id: "figure123", __typename: "FigureBlock" }] } })
       .mockResolvedValueOnce({ result: { id: draft.id, updatedAt: newer } });
-    const section = { anchorId: "section-550e8400-e29b-41d4-a716-446655440000", heading: "Introducción", headingLevel: 2, text: "Primer párrafo.\nSegundo párrafo." };
+    const section = { anchorId: "section-550e8400-e29b-41d4-a716-446655440000", heading: "Introducción", headingLevel: 2, content: plainParagraphs("Primer párrafo.\nSegundo párrafo.") };
     await expect(createStudioRepository(execute).mutate({ ...save, sections: [section] })).resolves.toBe(newer);
     expect(execute.mock.calls[2][1]).toMatchObject({
       id: draft.id, data: { bodyBlocks: { create: [{ TextSection: { data: {
@@ -69,9 +74,50 @@ describe("Studio editorial repository", () => {
 
   it("refuses to send nested writes when Hygraph lacks text fields", async () => {
     const execute = vi.fn<GraphqlExecutor>().mockResolvedValue({ section: { fields: [{ name: "id" }] }, create: { inputFields: [] } });
-    const sections = [{ anchorId: "section-550e8400-e29b-41d4-a716-446655440000", heading: "Inicio", headingLevel: 2, text: "Primer párrafo." }];
+    const sections = [{ anchorId: "section-550e8400-e29b-41d4-a716-446655440000", heading: "Inicio", headingLevel: 2, content: plainParagraphs("Primer párrafo.") }];
     await expect(createStudioRepository(execute).mutate({ ...save, sections })).rejects.toMatchObject({ code: "body_schema_unavailable" });
     expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps headings, emphasis and links across saving, reopening and rendering", async () => {
+    const shape = [ "anchorId", "heading", "headingLevel", "content" ].map((name) => ({ name }));
+    const content = fromEditorDocument({ type: "doc", content: [
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Diseño modular" }] },
+      { type: "paragraph", content: [
+        { type: "text", text: "Un ", marks: [{ type: "italic" }] },
+        { type: "text", text: "ejemplo", marks: [{ type: "bold" }, { type: "link", attrs: { href: "/es/series" } }] },
+      ] },
+      { type: "paragraph" },
+    ] });
+    const block = { ...draft.bodyBlocks[0], anchorId: "seccion", heading: null, headingLevel: 2, content: { raw: content } };
+    const execute = vi.fn<GraphqlExecutor>()
+      .mockResolvedValueOnce({ section: { fields: shape }, create: { inputFields: shape } })
+      .mockResolvedValueOnce({ articleEdition: { ...draft, bodyBlocks: [block] } })
+      .mockResolvedValueOnce({ result: { id: draft.id, updatedAt: newer } })
+      .mockResolvedValueOnce({ articleEdition: { ...draft, updatedAt: newer, bodyBlocks: [block] } });
+    const repository = createStudioRepository(execute);
+    const edit = { anchorId: block.anchorId, heading: "", headingLevel: 2, content };
+    await expect(repository.mutate({ ...save, sections: [edit] })).resolves.toBe(newer);
+    expect(execute.mock.calls[2][1]).toMatchObject({ data: { bodyBlocks: { update: [
+      { TextSection: { where: { id: block.id }, data: { content } } },
+    ] } } });
+    const reopened = editableTextSection((await repository.get(draft.id, true))!.bodyBlocks[0]);
+    expect(reopened?.content).toEqual(content);
+    expect(fromEditorDocument(toEditorDocument(reopened!.content))).toEqual(content);
+    const html = renderToStaticMarkup(createElement(EditorialRichText, { raw: reopened!.content, nestedHeadings: false }));
+    expect(html).toContain("<h2>Diseño modular</h2>");
+    expect(html).toContain('<em>Un </em><a href="/es/series"><strong>ejemplo</strong></a>');
+  });
+
+  it("reads an older plain draft and rejects unsupported or unsafe rich content", () => {
+    const section = { anchorId: "seccion", heading: "", headingLevel: 2 };
+    const legacy = studioCommand.parse({ ...save, sections: [{ ...section, text: "Texto anterior." }] });
+    expect(legacy).toMatchObject({ sections: [{ content: plainParagraphs("Texto anterior.") }] });
+    const link = { type: "link", href: "javascript:void(0)", children: [{ text: "enlace" }] };
+    const content = { children: [{ type: "paragraph", children: [link] }] };
+    expect(studioCommand.safeParse({ ...save, sections: [{ ...section, content }] }).success).toBe(false);
+    expect(editableTextSection({ ...draft.bodyBlocks[0], anchorId: "seccion",
+      content: { raw: { children: [{ type: "table", children: [] }] } } })).toBeNull();
   });
 
   it("rejects creation in a language the CMS does not support", async () => {

@@ -9,6 +9,7 @@ import { journalSiteUrl } from "@/shared/config/site-url";
 import { ArticleHeroActions } from "./article-actions";
 import { CommunityDiscussions } from "./community-discussions";
 import { EditorialRichText } from "./editorial-rich-text";
+import { EditorialMediaBlock } from "./editorial-media-block";
 import { HomeHeader } from "./home-header";
 import { ArrowRight, CheckSquare, Layers } from "./icons";
 import { ReadingControls, ReadingTime } from "./reader-article-controls";
@@ -45,21 +46,16 @@ export async function editorialMetadata(locale: ArticleLocale, slug: string): Pr
 function ArticleBlock({ block, anchor }: { block: EditorialBlock; anchor: string }) {
   switch (block.__typename) {
     case "TextSection": {
-      if (!block.heading) return null;
       const Heading = block.headingLevel === 3 ? "h3" : "h2";
-      return <section id={anchor}><Heading>{block.heading}</Heading><EditorialRichText raw={block.content?.raw} /></section>;
+      return <section id={anchor}>{block.heading && <Heading>{block.heading}</Heading>}
+        <EditorialRichText raw={block.content?.raw} nestedHeadings={Boolean(block.heading)} /></section>;
     }
-    case "FigureBlock":
-      return block.asset ? <figure className="editorial-figure">
-        <Image src={block.asset.url} alt={block.alt ?? ""} width={900} height={500} unoptimized />
-        {block.caption ? <figcaption>{block.caption}</figcaption> : null}
-      </figure> : null;
     case "CalloutBlock":
       return <aside className="editorial-callout">{block.title ? <strong>{block.title}</strong> : null}<EditorialRichText raw={block.content?.raw} /></aside>;
+    case "FigureBlock":
     case "CodeBlock":
-      return <figure className="editorial-code">{block.caption ? <figcaption>{block.caption}</figcaption> : null}<pre><code>{block.code}</code></pre></figure>;
     case "QuoteBlock":
-      return <blockquote>{block.quote}{block.attribution ? <footer>— {block.attribution}</footer> : null}</blockquote>;
+      return <EditorialMediaBlock block={block} />;
     case "TableBlock": {
       if (!block.data || typeof block.data !== "object") return null;
       const { headers, rows } = block.data as Record<string, unknown>;

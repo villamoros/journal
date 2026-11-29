@@ -1,16 +1,28 @@
 import { z } from "zod";
+import { plainParagraphs, studioRichText } from "./rich-text";
 
 export const studioId = z.string().min(4).max(80).regex(/^[a-z0-9_-]+$/i);
 const locale = z.enum(["es", "en"]);
 const slug = z.string().max(120).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 const revision = z.iso.datetime({ offset: true });
-export const studioSection = z.strictObject({
+const sectionFields = {
   anchorId: slug, heading: z.string().max(180), headingLevel: z.number().int().min(2).max(6),
-  text: z.string().max(12000),
-});
-export const studioSections = z.array(studioSection).max(20).refine((sections) =>
+};
+export const studioSection = z.strictObject({ ...sectionFields, content: studioRichText });
+const legacySection = z.strictObject({ ...sectionFields, text: z.string().max(12000) })
+  .transform(({ text, ...section }) => ({ ...section, content: plainParagraphs(text) }));
+export const studioSections = z.array(z.union([studioSection, legacySection.pipe(studioSection)])).max(20).refine((sections) =>
   new Set(sections.map(({ anchorId }) => anchorId)).size === sections.length, "Duplicate section");
 export type StudioSection = z.output<typeof studioSection>;
+export const codeLanguages = ["text", "typescript", "javascript", "python", "sql", "bash", "powershell", "json", "yaml", "html", "css", "java", "go", "rust", "ruby", "csharp", "cpp"] as const;
+const blockInput = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("figure"), assetId: studioId, alt: z.string().trim().min(1).max(260), caption: z.string().trim().max(500) }),
+  z.strictObject({ kind: z.literal("quote"), quote: z.string().trim().min(1).max(4000), attribution: z.string().trim().max(260) }),
+  z.strictObject({ kind: z.literal("code"), code: z.string().max(12000).refine((value) => Boolean(value.trim())), language: z.enum(codeLanguages), title: z.string().trim().max(180) }),
+]);
+export type StudioBlockInput = z.output<typeof blockInput>;
+export const studioImage = z.object({ id: studioId, url: z.url({ protocol: /^https$/ }), fileName: z.string() });
+export type StudioImage = z.output<typeof studioImage>;
 const fields = {
   title: z.string().trim().min(4).max(180),
   dek: z.string().trim().max(320),
@@ -23,6 +35,7 @@ export const studioCommand = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("create"), locale, slug, title: fields.title }),
   z.strictObject({ action: z.literal("save"), id: studioId, revision, ...fields, summary: z.string().trim().max(1000).optional(),
     sections: studioSections.optional() }),
+  z.strictObject({ action: z.literal("insertBlock"), id: studioId, revision, after: studioId.optional(), block: blockInput }),
   z.strictObject({ action: z.enum(["publish", "unpublish"]), id: studioId, revision, locale, slug }),
   z.strictObject({ action: z.literal("delete"), id: studioId, revision, locale, slug }),
 ]);
@@ -39,6 +52,9 @@ export const draftEdition = draftListItem.extend({
   summary: z.object({ raw: z.unknown() }).nullish(),
   bodyBlocks: z.array(z.object({ __typename: z.string(), id: z.string(), heading: z.string().nullish(),
     anchorId: z.string().nullish(), headingLevel: z.number().nullish(), content: z.object({ raw: z.unknown() }).nullish(),
+    assets: z.array(studioImage).optional(), alt: z.string().nullish(), caption: z.string().nullish(),
+    quote: z.string().nullish(), attribution: z.string().nullish(), code: z.string().nullish(),
+    language: z.string().nullish(), title: z.string().nullish(),
   })).default([]),
   published: z.array(z.object({ updatedAt: revision, publishedAt: revision.nullish() })).default([]),
 });

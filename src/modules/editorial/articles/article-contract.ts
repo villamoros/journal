@@ -59,6 +59,7 @@ export type ArticleDetail = ArticleSummary & {
 export type EditorialBlock = {
   __typename: string;
   id: string;
+  language?: string | null;
   anchorId?: string | null;
   heading?: string | null;
   headingLevel?: number | null;

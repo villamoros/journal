@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import { useReaderState } from "@/modules/reader/use-reader-state";
 import { THEME_STORAGE_KEY as STORAGE_KEY } from "@/modules/privacy/contracts";
 import { useFunctionalStorage } from "./privacy-provider";
@@ -26,7 +27,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">("light");
   const visitPreference = useRef<ThemePreference | null>(null);
   const functionalStorage = useFunctionalStorage();
-  const { userId, state, update: updateReader } = useReaderState();
+  const path = usePathname();
+  const studio = path === "/admin" || path.startsWith("/admin/");
+  const { userId, state, update: updateReader } = useReaderState(!studio);
   const accountTheme = state.preferences.theme;
 
   const apply = useCallback((next: ThemePreference) => {
@@ -78,8 +81,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     }
     setPreferenceState(next);
     apply(next);
-    if (userId) void updateReader({ action: "theme", value: next });
-  }, [apply, functionalStorage, updateReader, userId]);
+    if (!studio && userId) void updateReader({ action: "theme", value: next });
+  }, [apply, functionalStorage, studio, updateReader, userId]);
 
   const toggleTheme = useCallback(() => setPreference(resolvedTheme === "dark" ? "light" : "dark"), [resolvedTheme, setPreference]);
   const value = useMemo(() => ({ preference, resolvedTheme, setPreference, toggleTheme }), [preference, resolvedTheme, setPreference, toggleTheme]);
