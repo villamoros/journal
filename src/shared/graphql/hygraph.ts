@@ -2,21 +2,13 @@ import "server-only";
 
 import { unstable_rethrow } from "next/navigation";
 import { readServerEnv } from "@/shared/config/env";
+import { HygraphRequestError, hygraphFailure } from "./hygraph-error";
+export { HygraphRequestError } from "./hygraph-error";
 
 type GraphqlEnvelope<T> = {
   data?: T;
   errors?: Array<{ message?: string }>;
 };
-
-export class HygraphRequestError extends Error {
-  constructor(
-    message: string,
-    readonly category: "configuration" | "network" | "graphql" | "response",
-  ) {
-    super(message);
-    this.name = "HygraphRequestError";
-  }
-}
 
 export async function executeHygraphQuery<T>(
   query: string,
@@ -48,20 +40,21 @@ export async function executeHygraphQuery<T>(
       headers,
       body: JSON.stringify({ query, variables }),
       ...(options?.revalidate && !options.preview && !options.studio ? { next: { revalidate: options.revalidate } } : { cache: "no-store" }),
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(options?.studio && /^\s*mutation\b/.test(query) ? 20_000 : 8_000),
     });
   } catch (error) {
     unstable_rethrow(error);
-    throw new HygraphRequestError("Hygraph could not be reached", "network");
+    throw new HygraphRequestError("Hygraph could not be reached", error instanceof Error && error.name === "TimeoutError" ? "timeout" : "network");
   }
 
   if (!response.ok) {
-    throw new HygraphRequestError(`Hygraph returned HTTP ${response.status}`, "network");
+    throw new HygraphRequestError(`Hygraph returned HTTP ${response.status}`, hygraphFailure(response.status));
   }
 
   const envelope = (await response.json()) as GraphqlEnvelope<T>;
   if (envelope.errors?.length) {
-    throw new HygraphRequestError("Hygraph rejected the editorial query", "graphql");
+    throw new HygraphRequestError("Hygraph rejected the editorial query",
+      hygraphFailure(response.status, envelope.errors.map(({ message }) => message ?? "")));
   }
   if (!envelope.data) {
     throw new HygraphRequestError("Hygraph returned an empty response", "response");

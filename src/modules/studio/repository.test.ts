@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { EditorialRichText } from "@/components/editorial-rich-text";
 import { journalBlockMarker, readJournalBlock, videoEmbed } from "@/modules/editorial/articles/journal-block";
 import type { GraphqlExecutor } from "@/modules/editorial/articles/article-repository";
+import { HygraphRequestError } from "@/shared/graphql/hygraph-error";
 import { studioCommand } from "./contracts";
 import { createStudioRepository, editableTextSection, plainSummary } from "./repository";
 import { fromEditorDocument, plainParagraphs, toEditorDocument } from "./rich-text";
@@ -20,12 +21,70 @@ const save = { action: "save", id: draft.id, revision, title: "Otra arquitectura
 const release = { id: draft.id, slug: draft.slug, locale: "es" } as const;
 
 describe("Studio editorial repository", () => {
+  it("deletes a section and its subordinate blocks while preserving the next section", async () => {
+    const heading = { __typename: "TextSection", id: "inicio123", heading: "Introducción", headingLevel: 2 };
+    const code = { __typename: "CodeBlock", id: "codigo123" };
+    const subsection = { __typename: "TextSection", id: "detalle123", heading: "Detalle", headingLevel: 3 };
+    const separator = { __typename: "QuoteBlock", id: "cita123" };
+    const next = { __typename: "TextSection", id: "siguiente123", heading: "Conclusiones", headingLevel: 2 };
+    const articleEdition = { ...draft, bodyBlocks: [heading, code, subsection, separator, next] };
+    const execute = vi.fn<GraphqlExecutor>().mockResolvedValueOnce({ articleEdition }).mockResolvedValueOnce({ articleEdition })
+      .mockResolvedValueOnce({ result: { id: draft.id, updatedAt: newer } });
+    const repo = createStudioRepository(execute);
+    const command = { action: "deleteBlock", id: draft.id, revision, blockId: heading.id, scope: "section" } as const;
+    await expect(repo.mutate({ ...command, expectedIds: [heading.id, next.id] })).rejects.toMatchObject({ code: "revision_conflict" });
+    expect(execute).toHaveBeenCalledTimes(1);
+    const removed = [heading, code, subsection, separator];
+    await expect(repo.mutate({ ...command, expectedIds: removed.map(({ id }) => id) })).resolves.toBe(newer);
+    expect(execute.mock.calls[2][1]).toEqual({ id: draft.id, data: { bodyBlocks: {
+      delete: removed.map(({ id, __typename }) => ({ [__typename]: { id } })),
+    } } });
+  });
+
+  it("imports multiple Markdown code fences as distinct blocks in the original order", async () => {
+    const execute = vi.fn<GraphqlExecutor>()
+      .mockResolvedValueOnce({ articleEdition: { ...draft, bodyBlocks: [], published: [] } })
+      .mockResolvedValueOnce({ result: { id: draft.id, updatedAt: newer } });
+    const markdown = ["# Diseño modular", "", "```ts", "const n = 1;", "```", "", "Texto entre bloques.", "",
+      "```py", "print(2)", "```"].join("\n");
+    await expect(createStudioRepository(execute).mutate({ action: "importMarkdown", id: draft.id, revision, markdown })).resolves.toBe(newer);
+    expect(execute.mock.calls[1][1]).toMatchObject({ data: { title: "Diseño modular", bodyBlocks: { create: [
+      { CodeBlock: { data: { language: "typescript", code: "const n = 1;" } } },
+      { TextSection: { data: { content: plainParagraphs("Texto entre bloques.") } } },
+      { CodeBlock: { data: { language: "python", code: "print(2)" } } },
+    ] } } });
+  });
+
+  it("keeps Markdown batches below the CMS limit and rolls back only blocks acknowledged for a failed import", async () => {
+    const markdown = Array.from({ length: 16 }, (_, index) =>
+      `## Sección ${index + 1}\n\n${"Una frase con **negrita** y `código`. ".repeat(30)}`).join("\n\n");
+    let added: { id: string; __typename: string }[] = [];
+    const execute = vi.fn<GraphqlExecutor>(async (query, variables) => {
+      if (query.includes("StudioImportBatch")) {
+        expect(Buffer.byteLength(JSON.stringify({ query, variables }))).toBeLessThan(30_000);
+        if (added.length) throw new HygraphRequestError("Rejected batch", "request_limit");
+        const data = variables.data as { bodyBlocks: { create: unknown[] } };
+        added = data.bodyBlocks.create.map((_, index) => ({ id: `added-${index}`, __typename: "TextSection" }));
+        return { result: { id: draft.id, updatedAt: newer, bodyBlocks: [...draft.bodyBlocks, ...added] } };
+      }
+      if (query.includes("StudioUpdateEdition")) {
+        expect(variables).toEqual({ id: draft.id, data: { bodyBlocks: { delete: added.map(({ id }) => ({ TextSection: { id } })) } } });
+        return { result: { id: draft.id, updatedAt: newer } };
+      }
+      return { articleEdition: added.length ? { ...draft, updatedAt: newer, bodyBlocks: [...draft.bodyBlocks, ...added] } : draft };
+    });
+    await expect(createStudioRepository(execute).mutate({ action: "importMarkdown", id: draft.id, revision, markdown }))
+      .rejects.toMatchObject({ code: "markdown_import_rolled_back" });
+    expect(execute.mock.calls.filter(([query]) => query.includes("StudioImportBatch"))).toHaveLength(2);
+    expect(execute.mock.calls.at(-1)?.[0]).toContain("StudioUpdateEdition");
+  });
+
   it("keeps both parts of a text section when inserting a newsletter between paragraphs", async () => {
     const source = { ...draft.bodyBlocks[0], anchorId: "seccion", heading: "Introducción",
       headingLevel: 2, content: { raw: plainParagraphs("Antes\nDespués") } };
     const execute = vi.fn<GraphqlExecutor>()
       .mockResolvedValueOnce({ articleEdition: { ...draft, bodyBlocks: [source] } })
-      .mockResolvedValueOnce({ result: { updatedAt: newer } });
+      .mockResolvedValueOnce({ result: { id: draft.id, updatedAt: newer } });
     const block = { kind: "newsletter", title: "Newsletter", description: "", url: "https://example.org/suscripciones" } as const;
     await expect(createStudioRepository(execute).mutate({
       action: "insertBlock", id: draft.id, revision, after: source.id, splitAt: 1, block,
@@ -42,11 +101,10 @@ describe("Studio editorial repository", () => {
     expect(videoEmbed("https://www.youtube.com.example.org/watch?v=aqz-KE-bpKQ")).toBeUndefined();
   });
 
-  it("guards the write itself against a revision change after the initial read", async () => {
-    const execute = vi.fn<GraphqlExecutor>().mockResolvedValueOnce({ articleEdition: draft })
-      .mockResolvedValueOnce({ result: { edges: [] } });
+  it("rejects a stale revision before sending a write", async () => {
+    const execute = vi.fn<GraphqlExecutor>().mockResolvedValueOnce({ articleEdition: { ...draft, updatedAt: newer } });
     await expect(createStudioRepository(execute).mutate(save)).rejects.toMatchObject({ code: "revision_conflict" });
-    expect(execute.mock.calls[1][1]).toMatchObject({ where: { id: draft.id, updatedAt: revision }, data: { title: save.title } });
+    expect(execute).toHaveBeenCalledTimes(1);
   });
 
   it("preserves formatted summaries and updates simple summaries as rich text", async () => {
@@ -56,7 +114,7 @@ describe("Studio editorial repository", () => {
     expect(plainSummary(plain)).toBe("Texto");
     const execute = vi.fn<GraphqlExecutor>().mockResolvedValueOnce({ articleEdition: { ...draft, summary: { raw: formatted } } })
       .mockResolvedValueOnce({ articleEdition: draft })
-      .mockResolvedValueOnce({ result: { edges: [{ node: { id: draft.id, updatedAt: newer } }] } });
+      .mockResolvedValueOnce({ result: { id: draft.id, updatedAt: newer } });
     const repository = createStudioRepository(execute);
     await expect(repository.mutate({ ...save, summary: "Texto" })).rejects.toMatchObject({ code: "formatted_summary" });
     expect(execute).toHaveBeenCalledTimes(1);
@@ -65,7 +123,7 @@ describe("Studio editorial repository", () => {
   });
 
   it("checks language and targets the edition and stage selected for release", async () => {
-    const result = { result: { edges: [{ node: { id: draft.id, updatedAt: newer } }] } };
+    const result = { result: { id: draft.id, updatedAt: newer } };
     const execute = vi.fn<GraphqlExecutor>().mockResolvedValueOnce({ articleEdition: draft })
       .mockResolvedValueOnce({ articleEdition: draft }).mockResolvedValueOnce(result)
       .mockResolvedValueOnce({ articleEdition: draft }).mockResolvedValueOnce(result);
@@ -74,8 +132,8 @@ describe("Studio editorial repository", () => {
     expect(execute).toHaveBeenCalledTimes(1);
     await repository.mutate({ ...release, action: "publish", revision });
     await repository.mutate({ ...release, action: "unpublish", revision: newer });
-    expect(execute).toHaveBeenNthCalledWith(3, expect.stringContaining("from: DRAFT, to: [PUBLISHED]"), { where: { id: draft.id, updatedAt: revision } });
-    expect(execute).toHaveBeenNthCalledWith(5, expect.stringContaining("stage: PUBLISHED, from: [PUBLISHED]"), { where: { id: draft.id, updatedAt: newer } });
+    expect(execute).toHaveBeenNthCalledWith(3, expect.stringContaining("publishArticleEdition(where: { id: $id }, to: [PUBLISHED])"), { id: draft.id });
+    expect(execute).toHaveBeenNthCalledWith(5, expect.stringContaining("unpublishArticleEdition(where: { id: $id }, from: [PUBLISHED])"), { id: draft.id });
   });
 
   it("saves a new text section without replacing existing blocks", async () => {
@@ -154,16 +212,16 @@ describe("Studio editorial repository", () => {
 
   it("deletes only the confirmed edition and revision", async () => {
     const execute = vi.fn<GraphqlExecutor>().mockResolvedValueOnce({ articleEdition: draft })
+      .mockResolvedValueOnce({ articleEdition: { ...draft, updatedAt: newer } })
       .mockResolvedValueOnce({ articleEdition: draft })
-      .mockResolvedValueOnce({ articleEdition: draft })
-      .mockResolvedValueOnce({ result: { edges: [{ node: { id: draft.id } }] } });
+      .mockResolvedValueOnce({ result: { id: draft.id } });
     const repo = createStudioRepository(execute);
     await expect(repo.mutate({ ...release, action: "delete", revision, slug: "otra-edicion" })).rejects.toMatchObject({ code: "route_mismatch" });
-    await expect(repo.mutate({ ...release, action: "delete", revision: newer })).rejects.toMatchObject({ code: "revision_conflict" });
+    await expect(repo.mutate({ ...release, action: "delete", revision })).rejects.toMatchObject({ code: "revision_conflict" });
     expect(execute).toHaveBeenCalledTimes(2);
     await expect(repo.mutate({ ...release, action: "delete", revision })).resolves.toBe(revision);
     expect(execute).toHaveBeenNthCalledWith(4,
-      expect.stringContaining("deleteManyArticleEditionsConnection(where: $where, first: 1)"),
-      { where: { id: draft.id, updatedAt: revision } });
+      expect.stringContaining("deleteArticleEdition(where: { id: $id })"),
+      { id: draft.id });
   });
 });

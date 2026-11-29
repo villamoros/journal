@@ -2,15 +2,24 @@ import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
 
 import type { GraphqlExecutor } from "@/modules/editorial/articles/article-repository";
-import { journalBlockMarker } from "@/modules/editorial/articles/journal-block";
+import { journalBlockMarker, readJournalBlock } from "@/modules/editorial/articles/journal-block";
+import { HygraphRequestError } from "@/shared/graphql/hygraph-error";
 import { waitForEditorialRevision } from "@/modules/editorial/articles/article-revision";
-import { draftEdition, draftListItem, studioId, studioImage, studioSection, StudioError, type DraftEdition, type StudioCommand, type StudioSection } from "./contracts";
+import { draftEdition, draftListItem, studioId, studioImage, studioSection, StudioError, type DraftEdition, type StudioBlockInput, type StudioCommand, type StudioSection } from "./contracts";
+import { parseStudioMarkdown } from "./markdown-import";
+import { sectionRange } from "./section-range";
 import { plainParagraphs, richTextPlainText } from "./rich-text";
 
 const listFields = "id slug language title updatedAt publishedAt";
 const fieldNames = z.array(z.object({ name: z.string() }));
 const pageSize = 20;
-const mutationResult = z.object({ result: z.object({ edges: z.array(z.object({ node: z.object({ id: z.string(), updatedAt: z.string() }) })) }) });
+const editionReceipt = z.object({ result: z.object({ id: studioId, updatedAt: draftEdition.shape.updatedAt }).nullable() });
+const importReceipt = z.object({ result: z.object({
+  id: studioId, updatedAt: draftEdition.shape.updatedAt,
+  bodyBlocks: z.array(z.object({ id: studioId, __typename: z.string() })),
+}) });
+const cmsMutationBudget = 27_000;
+const cmsBlockIds = "__typename ... on TextSection { id } ... on CodeBlock { id } ... on QuoteBlock { id } ... on TableBlock { id } ... on FigureBlock { id } ... on CalloutBlock { id }";
 
 export function plainSummary(raw: unknown): string | null {
   if (!raw || typeof raw !== "object" || !("children" in raw) || !Array.isArray(raw.children)) return null;
@@ -54,6 +63,86 @@ function bodyChanges(draft: DraftEdition, sections: StudioSection[]) {
 }
 
 export function createStudioRepository(execute: GraphqlExecutor) {
+  async function blockData(block: StudioBlockInput): Promise<{ model: string; data: Record<string, unknown> }> {
+    switch (block.kind) {
+      case "figure": {
+        const { asset } = z.object({ asset: z.object({ mimeType: z.string().nullable() }).nullable() }).parse(await execute(
+          `query StudioImage($id: ID!) { asset(stage: PUBLISHED, where: { id: $id }) { mimeType } }`, { id: block.assetId }));
+        if (!asset?.mimeType?.startsWith("image/")) throw new StudioError(422, "image_unavailable");
+        return { model: "FigureBlock", data: { alt: block.alt, caption: block.caption, asset: { connect: [{ id: block.assetId }] } } };
+      }
+      case "quote": return { model: "QuoteBlock", data: { quote: block.quote, attribution: block.attribution } };
+      case "code": return { model: "CodeBlock", data: { code: block.code, title: block.title, language: block.language } };
+      case "heading": return { model: "TextSection", data: { anchorId: `section-${uuidv7()}`, heading: block.title,
+        headingLevel: block.level, content: plainParagraphs("") } };
+      case "table": return { model: "TableBlock", data: { caption: block.caption, data: block.data } };
+      default: return { model: "CalloutBlock", data: { title: journalBlockMarker, content: plainParagraphs(JSON.stringify(block)) } };
+    }
+  }
+
+  async function updateEdition(id: string, data: Record<string, unknown>) {
+    const { result } = editionReceipt.parse(await execute(`mutation StudioUpdateEdition($id: ID!, $data: ArticleEditionUpdateInput!) {
+      result: updateArticleEdition(where: { id: $id }, data: $data) { id updatedAt }
+    }`, { id, data }));
+    if (result?.id !== id) throw new StudioError(409, "revision_conflict");
+    return result.updatedAt;
+  }
+
+  async function importEdition(draft: DraftEdition, markdown: string) {
+    const { title, blocks } = parseStudioMarkdown(markdown, draft.bodyBlocks.length === 0 && draft.published.length === 0);
+    if (draft.bodyBlocks.length + blocks.length > 50) throw new StudioError(422, "section_limit");
+    const entries = await Promise.all(blocks.map(async (block) => {
+      if (block.kind === "section") return { TextSection: { data: { anchorId: `section-${uuidv7()}`,
+        heading: block.heading || null, headingLevel: block.level, content: block.content } } };
+      const { model, data } = await blockData(block);
+      return { [model]: { data } };
+    }));
+    const batches: (typeof entries)[] = [[]];
+    let size = 0;
+    for (const entry of entries) {
+      const bytes = Buffer.byteLength(JSON.stringify(entry)) + 1;
+      if (bytes > cmsMutationBudget) throw new StudioError(422, "markdown_block_limit");
+      if (size + bytes > cmsMutationBudget) {
+        batches.push([]);
+        size = 0;
+      }
+      batches.at(-1)!.push(entry);
+      size += bytes;
+    }
+    if (batches.length === 1) return updateEdition(draft.id, { bodyBlocks: { create: entries }, ...(title ? { title } : {}) });
+
+    let revision = draft.updatedAt;
+    let known = draft.bodyBlocks.map(({ id, __typename }) => ({ id, __typename }));
+    try {
+      for (const [index, create] of batches.entries()) {
+        const data = { bodyBlocks: { create }, ...(title && index === batches.length - 1 ? { title } : {}) };
+        const { result } = importReceipt.parse(await execute(`mutation StudioImportBatch($id: ID!, $data: ArticleEditionUpdateInput!) {
+          result: updateArticleEdition(where: { id: $id }, data: $data) { id updatedAt bodyBlocks(first: 100) { ${cmsBlockIds} } }
+        }`, { id: draft.id, data }));
+        if (result.id !== draft.id || result.bodyBlocks.length !== known.length + create.length ||
+          known.some(({ id }, position) => result.bodyBlocks[position]?.id !== id)) throw new StudioError(409, "revision_conflict");
+        revision = result.updatedAt;
+        known = result.bodyBlocks;
+      }
+      return revision;
+    } catch (error) {
+      const rejected = error instanceof HygraphRequestError && ["permission", "request_limit", "schema", "validation"].includes(error.category);
+      const added = known.slice(draft.bodyBlocks.length);
+      if (rejected && !added.length) throw error;
+      if (rejected) {
+        // A known rejection did not write a batch. Only revert IDs acknowledged for this import.
+        const current = await waitForEditorialRevision(() => get(draft.id), revision).catch(() => null);
+        if (current?.updatedAt === revision && current.bodyBlocks.length === known.length &&
+          known.every(({ id }, index) => current.bodyBlocks[index]?.id === id)) {
+          const rollback = await updateEdition(draft.id, { bodyBlocks: { delete: added.map(({ id, __typename }) => ({ [__typename]: { id } })) } })
+            .catch(() => null);
+          if (rollback) throw new StudioError(422, "markdown_import_rolled_back");
+        }
+      }
+      throw new StudioError(409, "markdown_import_partial");
+    }
+  }
+
   async function list({ stage, page, search, publishedRange }: {
     stage: "DRAFT" | "PUBLISHED"; page: number; search: string; publishedRange?: { start: string; end: string };
   }) {
@@ -86,7 +175,7 @@ export function createStudioRepository(execute: GraphqlExecutor) {
     return z.object({ articleEdition: draftEdition.nullable() }).parse(await execute(`query StudioEdition($id: ID!) {
       articleEdition(where: { id: $id }, stage: DRAFT) {
         ${listFields} routeKey dek excerpt seoTitle seoDescription summary { raw }
-        bodyBlocks {
+        bodyBlocks(first: 100) {
           __typename ... on TextSection { id ${includeText ? "anchorId heading headingLevel content { raw }" : ""} }
           ... on FigureBlock { id ${includeText ? "assets: asset { id url fileName } alt caption" : ""} }
           ... on CodeBlock { id ${includeText ? "code title language" : ""} }
@@ -138,40 +227,52 @@ export function createStudioRepository(execute: GraphqlExecutor) {
   async function mutate(input: Exclude<StudioCommand, { action: "create" }>) {
     const sections = input.action === "save" ? input.sections : undefined;
     if (sections?.length && !await bodyReady()) throw new StudioError(422, "body_schema_unavailable");
-    const draft = input.action === "insertBlock"
-      ? await waitForEditorialRevision(() => get(input.id, true), input.revision)
-      : await get(input.id, Boolean(sections?.length));
-    if (!draft && input.action === "insertBlock") throw new StudioError(409, "revision_conflict");
+    const structureChange = input.action === "insertBlock" || input.action === "importMarkdown" ||
+      input.action === "editBlock" || input.action === "deleteBlock";
+    const read = () => get(input.id, structureChange || Boolean(sections?.length));
+    const draft = input.action === "unpublish" ? await read() : await waitForEditorialRevision(read, input.revision);
     if (!draft) throw new StudioError(404, "draft_missing");
     const expected = input.action === "unpublish" ? draft.published[0]?.updatedAt : draft.updatedAt;
     if (expected !== input.revision) throw new StudioError(409, "revision_conflict");
-    const where = { id: input.id, updatedAt: input.revision };
+    if (input.action === "importMarkdown") return importEdition(draft, input.markdown);
+    if (input.action === "deleteBlock") {
+      const blocks = input.scope === "section" ? sectionRange(draft.bodyBlocks, input.blockId)
+        : draft.bodyBlocks.filter(({ id }) => id === input.blockId);
+      if (blocks.length !== input.expectedIds.length || blocks.some(({ id }, index) => id !== input.expectedIds[index])) {
+        throw new StudioError(409, "revision_conflict");
+      }
+      return updateEdition(input.id, { bodyBlocks: { delete: blocks.map(({ id, __typename }) => ({ [__typename]: { id } })) } });
+    }
+    if (input.action === "editBlock") {
+      const existing = draft.bodyBlocks.find(({ id }) => id === input.blockId);
+      if (!existing) throw new StudioError(409, "section_read_only");
+      if (input.block.kind === "heading" && existing.__typename === "TextSection") {
+        return updateEdition(input.id, { bodyBlocks: { update: [{
+          TextSection: { where: { id: existing.id }, data: { heading: input.block.title, headingLevel: input.block.level } },
+        }] } });
+      }
+      if (input.block.kind === "figure" && existing.__typename === "FigureBlock" && existing.assets?.[0]?.id === input.block.assetId) {
+        return updateEdition(input.id, { bodyBlocks: { update: [{
+          FigureBlock: { where: { id: existing.id }, data: { alt: input.block.alt, caption: input.block.caption } },
+        }] } });
+      }
+      if (input.block.kind === "figure" || input.block.kind === "heading") throw new StudioError(409, "section_read_only");
+      const { model, data } = await blockData(input.block);
+      if (existing.__typename !== model ||
+        (model === "CalloutBlock" && readJournalBlock(existing.title, existing.content?.raw)?.kind !== input.block.kind)) {
+        throw new StudioError(409, "section_read_only");
+      }
+      return updateEdition(input.id, { bodyBlocks: { update: [{ [model]: { where: { id: existing.id }, data } }] } });
+    }
     if (input.action === "insertBlock") {
       if (draft.bodyBlocks.length + (input.splitAt ? 2 : 1) > 50) throw new StudioError(422, "section_limit");
       if (input.after && !draft.bodyBlocks.some(({ id }) => id === input.after)) throw new StudioError(409, "revision_conflict");
       const source = input.splitAt ? draft.bodyBlocks.find(({ id }) => id === input.after) : undefined;
       const text = source ? editableTextSection(source) : null;
       if (input.splitAt && (!text || input.splitAt >= text.content.children.length)) throw new StudioError(409, "section_read_only");
-      const block = input.block;
       const position = input.after ? { after: input.after } : undefined;
-      let entry;
-      if (block.kind === "figure") {
-        const { asset } = z.object({ asset: z.object({ mimeType: z.string().nullable() }).nullable() }).parse(await execute(
-          `query StudioImage($id: ID!) { asset(stage: PUBLISHED, where: { id: $id }) { mimeType } }`, { id: block.assetId }));
-        if (!asset?.mimeType?.startsWith("image/")) throw new StudioError(422, "image_unavailable");
-        entry = { FigureBlock: { position, data: { alt: block.alt, caption: block.caption, asset: { connect: [{ id: block.assetId }] } } } };
-      } else if (block.kind === "quote") {
-        entry = { QuoteBlock: { position, data: { quote: block.quote, attribution: block.attribution } } };
-      } else if (block.kind === "code") {
-        entry = { CodeBlock: { position, data: { code: block.code, title: block.title, language: block.language } } };
-      } else if (block.kind === "heading") {
-        entry = { TextSection: { position, data: { anchorId: `section-${uuidv7()}`, heading: block.title,
-          headingLevel: block.level, content: plainParagraphs("") } } };
-      } else if (block.kind === "table") {
-        entry = { TableBlock: { position, data: { caption: block.caption, data: block.data } } };
-      } else {
-        entry = { CalloutBlock: { position, data: { title: journalBlockMarker, content: plainParagraphs(JSON.stringify(block)) } } };
-      }
+      const { model, data } = await blockData(input.block);
+      const entry = { [model]: { position, data } };
       const bodyBlocks: Record<string, unknown> = { create: [entry] };
       if (source && text && input.splitAt) {
         const before = { children: text.content.children.slice(0, input.splitAt) };
@@ -183,10 +284,7 @@ export function createStudioRepository(execute: GraphqlExecutor) {
           entry,
         ];
       }
-      const result = await execute(`mutation StudioInsertBlock($id: ID!, $data: ArticleEditionUpdateInput!) {
-        result: updateArticleEdition(where: { id: $id }, data: $data) { updatedAt }
-      }`, { id: input.id, data: { bodyBlocks } });
-      return z.object({ result: z.object({ updatedAt: draftEdition.shape.updatedAt }) }).parse(result).result.updatedAt;
+      return updateEdition(input.id, { bodyBlocks });
     }
     if (input.action === "save") {
       const data: Record<string, unknown> = {
@@ -197,43 +295,31 @@ export function createStudioRepository(execute: GraphqlExecutor) {
         if (draft.summary && plainSummary(draft.summary.raw) === null) throw new StudioError(422, "formatted_summary");
         data.summary = input.summary ? plainParagraphs(input.summary) : null;
       }
-      if (sections?.length) {
-        data.bodyBlocks = bodyChanges(draft, sections);
-        const result = z.object({ result: z.object({ id: studioId, updatedAt: z.iso.datetime({ offset: true }) }) })
-          .parse(await execute(`mutation StudioSaveBody($id: ID!, $data: ArticleEditionUpdateInput!) {
-            result: updateArticleEdition(where: { id: $id }, data: $data) { id updatedAt }
-          }`, { id: input.id, data })).result;
-        return result.updatedAt;
-      }
-      const result = mutationResult.parse(await execute(`mutation StudioSave($where: ArticleEditionManyWhereInput!, $data: ArticleEditionUpdateManyInput!) {
-        result: updateManyArticleEditionsConnection(where: $where, first: 1, data: $data) { edges { node { id updatedAt } } }
-      }`, { where, data }));
-      const updated = result.result.edges[0]?.node;
-      if (!updated || updated.id !== input.id) throw new StudioError(409, "revision_conflict");
-      return updated.updatedAt;
+      if (sections?.length) data.bodyBlocks = bodyChanges(draft, sections);
+      return updateEdition(input.id, data);
     }
 
     if (draft.routeKey !== `${input.locale}/${input.slug}` || draft.language.toLowerCase() !== input.locale) {
       throw new StudioError(409, "route_mismatch");
     }
     if (input.action === "delete") {
-      const result = z.object({ result: z.object({ edges: z.array(z.object({ node: z.object({ id: studioId }) })) }) })
-        .parse(await execute(`mutation StudioDelete($where: ArticleEditionManyWhereInput!) {
-          result: deleteManyArticleEditionsConnection(where: $where, first: 1) { edges { node { id } } }
-        }`, { where }));
-      if (result.result.edges[0]?.node.id !== input.id) throw new StudioError(409, "revision_conflict");
+      const { result } = z.object({ result: z.object({ id: studioId }).nullable() })
+        .parse(await execute(`mutation StudioDelete($id: ID!) {
+          result: deleteArticleEdition(where: { id: $id }) { id }
+        }`, { id: input.id }));
+      if (result?.id !== input.id) throw new StudioError(409, "revision_conflict");
       return draft.updatedAt;
     }
     // Keep publication explicit and prevent publishing an empty edition through this editor.
     if (input.action === "publish" && draft.bodyBlocks.length === 0) throw new StudioError(422, "body_required");
     const operation = input.action === "publish"
-      ? "publishManyArticleEditionsConnection(where: $where, first: 1, from: DRAFT, to: [PUBLISHED])"
-      : "unpublishManyArticleEditionsConnection(where: $where, first: 1, stage: PUBLISHED, from: [PUBLISHED])";
-    const result = mutationResult.parse(await execute(`mutation StudioRelease($where: ArticleEditionManyWhereInput!) {
-      result: ${operation} { edges { node { id updatedAt } } }
-    }`, { where }));
-    if (result.result.edges[0]?.node.id !== input.id) throw new StudioError(409, "revision_conflict");
-    return result.result.edges[0].node.updatedAt;
+      ? "publishArticleEdition(where: { id: $id }, to: [PUBLISHED])"
+      : "unpublishArticleEdition(where: { id: $id }, from: [PUBLISHED])";
+    const { result } = editionReceipt.parse(await execute(`mutation StudioRelease($id: ID!) {
+      result: ${operation} { id updatedAt }
+    }`, { id: input.id }));
+    if (result?.id !== input.id) throw new StudioError(409, "revision_conflict");
+    return result.updatedAt;
   }
 
   async function library() {

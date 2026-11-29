@@ -104,6 +104,7 @@
 .studio-insert-link input { width: 100%; }
 .studio-insert-link p { margin: 0; }
 .studio-writing-surface { min-height: 112px; overflow-wrap: anywhere; font: clamp(18px, 2.1vw, 21px)/1.64 var(--serif); }
+.studio-writing-placeholder { min-height: 112px; color: var(--muted); }
 .studio-manuscript-section:last-of-type .studio-writing-surface { min-height: 28vh; }
 .studio-writing-surface > :first-child { margin-top: 0; }
 .studio-writing-surface > :last-child { margin-bottom: 0; }
@@ -268,6 +269,8 @@
 .studio-manuscript-footer { display: flex; align-items: center; justify-content: space-between; gap: 7px; margin-top: 18px; padding-top: 9px; border-top: 1px solid var(--line); font-size: .83rem; color: var(--muted); }
 .studio-manuscript-footer > span { margin-left: auto; }
 .studio-manuscript-item, .studio-manuscript-media { min-width: 0; }
+.studio-section-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; font-size: .81rem; }
+.studio-section-remove { color: var(--accent); }
 .studio-manuscript-media { margin-block: 22px; }
 .studio-manuscript-media figure, .studio-manuscript-media blockquote { margin-inline: 0; }
 .studio-manuscript-media img { width: 100%; height: auto; }
@@ -296,6 +299,13 @@
   .studio-insert-options { margin-inline-start: 46px; }
 }
 .studio-code-input { font-family: var(--mono, monospace); }
+.studio-import-entry > h1 { font: 400 clamp(36px, 6vw, 63px)/1.08 var(--serif); margin: 24px 0 8px; }
+.studio-markdown-drop {
+  min-height: 220px; display: grid; place-content: center; justify-items: center; gap: 12px;
+  padding: 24px; text-align: center; overflow-wrap: anywhere; margin-block: 12px;
+  border: 1px dashed var(--accent); border-radius: 12px; background: var(--paper-deep);
+}
+.studio-markdown-drop > input { max-width: 100%; width: min(100%, 290px); }
 .studio-writing-drawer {
   position: fixed; inset: 0 0 0 auto; width: min(100%, 440px); height: 100dvh; max-width: none; max-height: none; margin: 0;
   padding: 0; border: 0; border-inline-start: 1px solid var(--line); background: var(--paper); color: var(--ink); overscroll-behavior: contain;

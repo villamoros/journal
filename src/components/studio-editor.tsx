@@ -1,17 +1,34 @@
 "use client";
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition, type FormEvent } from "react";
 
-import { studioSections, type DraftEdition, type StudioBlockInput, type StudioCommand, type StudioSection } from "@/modules/studio/contracts";
+import { markdownImportLimit, studioBlockInput, studioSections, type DraftEdition, type StudioBlockInput, type StudioCommand, type StudioSection } from "@/modules/studio/contracts";
+import { readJournalBlock } from "@/modules/editorial/articles/journal-block";
+import { sectionRange } from "@/modules/studio/section-range";
 import { plainParagraphs, richTextPlainText } from "@/modules/studio/rich-text";
 import { ArrowUpRight, CheckSquare, Edit, Menu, Settings } from "./icons";
-import { StudioRichEditor } from "./studio-rich-editor";
 import { StudioBlockComposer, studioBlockKinds } from "./studio-block-composer";
 import { EditorialMediaBlock } from "./editorial-media-block";
 
+const StudioRichEditor = dynamic(() => import("./studio-rich-editor").then((module) => module.StudioRichEditor), {
+  ssr: false,
+  loading: () => <div className="studio-writing-placeholder" role="status">Cargando editor…</div>,
+});
+
 const messages: Record<string, string> = {
+  markdown_empty: "El archivo no tiene contenido de artículo después del título.",
+  markdown_section_limit: "Una sección supera el límite de texto. Divide el contenido con encabezados o acorta el encabezado.",
+  markdown_block_limit: "Un bloque supera los límites del Journal. Revisa la longitud del código, la cita o las dimensiones de la tabla.",
+  markdown_import_rolled_back: "Hygraph rechazó un lote y Studio retiró los bloques que alcanzó a importar. Recarga el borrador antes de reintentar.",
+  markdown_import_partial: "La importación se interrumpió. Recarga y revisa qué bloques quedaron guardados antes de volver a importar el archivo.",
+  hygraph_permission: "El token de Studio carece del permiso de Hygraph para esta operación.",
+  hygraph_request_limit: "Hygraph rechazó la solicitud por tamaño. Reduce la extensión del bloque o guarda los cambios en secciones más pequeñas.",
+  hygraph_schema: "El esquema de Hygraph no admite un campo o componente que requiere esta operación.",
+  hygraph_validation: "Hygraph rechazó el formato de un campo o bloque del borrador.",
+  hygraph_timeout: "Hygraph tardó demasiado en responder. Recarga el borrador para confirmar qué cambios se guardaron.",
   invalid_input: "Revisa el título y los límites de los campos.",
   revision_conflict: "Hay una versión más reciente en Hygraph. Conserva tus cambios antes de recargar.",
   language_unavailable: "Este idioma todavía no está habilitado en Hygraph.",
@@ -33,7 +50,9 @@ const messages: Record<string, string> = {
   owner_required: "Solo la cuenta propietaria puede modificar artículos.",
 };
 
-async function send(command: StudioCommand): Promise<{ id?: string; revision?: string; deleted?: boolean }> {
+async function send(command: StudioCommand): Promise<{
+  id?: string; revision?: string; deleted?: boolean; savedSections?: DraftEdition["bodyBlocks"];
+}> {
   const response = await fetch("/api/studio", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -97,10 +116,113 @@ function newSection(anchorId: string): StudioSection {
   return { anchorId, heading: "", headingLevel: 2, content: plainParagraphs("") };
 }
 
-export function StudioEditor({ edition, summary, sections, initialAnchor, bodyReady, writable }: {
+type StudioEditorProps = {
   edition: Omit<DraftEdition, "summary">; summary: string | null; sections: StudioSection[];
   initialAnchor: string; bodyReady: boolean; writable: boolean;
-}) {
+};
+
+export function StudioEditorEntry({ openEditor, ...props }: StudioEditorProps & { openEditor: boolean }) {
+  const { edition, writable, bodyReady } = props;
+  const router = useRouter();
+  const [editing, setEditing] = useState(openEditor || !writable || !bodyReady);
+  const [file, setFile] = useState<File>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [navigationPending, startNavigation] = useTransition();
+  const pending = useRef(false);
+  const appending = edition.bodyBlocks.length > 0 || edition.published.length > 0;
+
+  function choose(candidate?: File) {
+    if (!candidate || pending.current) return;
+    setError("");
+    if (!/\.(?:md|markdown)$/i.test(candidate.name) || candidate.size === 0 || candidate.size > markdownImportLimit) {
+      setFile(undefined);
+      setError("Elige un archivo .md o .markdown con contenido y de hasta 150 kB.");
+      return;
+    }
+    setFile(candidate);
+  }
+
+  async function importMarkdown(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!file || pending.current || !writable || !bodyReady) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    let markdown: string;
+    try {
+      markdown = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+    } catch {
+      setError("Comprueba que el archivo esté codificado en UTF-8 y vuelve a intentarlo.");
+      pending.current = false;
+      setBusy(false);
+      return;
+    }
+    try {
+      const result = await send({ action: "importMarkdown", id: edition.id, revision: edition.updatedAt, markdown });
+      const revision = result.revision;
+      if (!revision) throw new Error("missing_result");
+      setFile(undefined);
+      startNavigation(() => {
+        router.replace(`/admin/editorial/${edition.id}?revision=${encodeURIComponent(revision)}`);
+        setEditing(true);
+      });
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
+  if (editing) return <StudioEditor key={`${edition.id}:${edition.updatedAt}`} {...props} />;
+  return <div className="studio-import-entry studio-writing-paper">
+    <Link className="studio-writing-back" href="/admin/editorial">← Editorial</Link>
+    <h1>Importar artículo</h1>
+    <p>{edition.title}</p>
+    <form className="studio-fields" onSubmit={importMarkdown}>
+      <label className="studio-markdown-drop" onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
+        event.preventDefault();
+        if (!navigationPending) choose(event.dataTransfer.files[0]);
+      }}>
+        <strong>{file ? file.name : "Arrastra tu archivo Markdown aquí"}</strong>
+        <span>.md o .markdown · hasta 150 kB</span>
+        <input type="file" accept=".md,.markdown" aria-label="Seleccionar archivo Markdown" disabled={busy || navigationPending}
+          onChange={(event) => choose(event.target.files?.[0])} />
+      </label>
+      <p>{appending ? "El archivo se agregará al final del borrador y conservará el contenido existente."
+        : "El archivo se convertirá en secciones y bloques editables del borrador."}</p>
+      {error && <p role="alert">{error}</p>}
+      <div className="studio-actions">
+        <button className="button primary" type="submit" disabled={!file || busy || navigationPending}>
+          {busy || navigationPending ? "Importando…" : "Importar y editar"}
+        </button>
+        <button className="button secondary" type="button" disabled={busy || navigationPending} onClick={() => setEditing(true)}>
+          {appending ? "Abrir editor" : "Escribir sin archivo"}
+        </button>
+      </div>
+    </form>
+  </div>;
+}
+
+function editableMedia(block: DraftEdition["bodyBlocks"][number]) {
+  switch (block.__typename) {
+    case "CodeBlock": return studioBlockInput.safeParse({
+      kind: "code", code: block.code, language: block.language || "text", title: block.title ?? "",
+    }).data;
+    case "QuoteBlock": return studioBlockInput.safeParse({ kind: "quote", quote: block.quote, attribution: block.attribution ?? "" }).data;
+    case "TableBlock": return studioBlockInput.safeParse({ kind: "table", data: block.data, caption: block.caption ?? "" }).data;
+    case "TextSection": return studioBlockInput.safeParse({
+      kind: "heading", title: block.heading, level: block.headingLevel === 3 ? 3 : 2,
+    }).data;
+    case "FigureBlock": return studioBlockInput.safeParse({
+      kind: "figure", assetId: block.assets?.[0]?.id, alt: block.alt ?? "", caption: block.caption ?? "",
+    }).data;
+    case "CalloutBlock": return readJournalBlock(block.title, block.content?.raw);
+  }
+}
+
+function StudioEditor({ edition, summary, sections, initialAnchor, bodyReady, writable }: StudioEditorProps) {
   const router = useRouter();
   const [form, setForm] = useState<Fields>(() => ({
     title: edition.title, dek: edition.dek ?? "", excerpt: edition.excerpt ?? "",
@@ -113,6 +235,7 @@ export function StudioEditor({ edition, summary, sections, initialAnchor, bodyRe
       ? sections : [...sections, newSection(initialAnchor)];
   });
   const [savedBody, setSavedBody] = useState(sections);
+  const [storedBlocks, setStoredBlocks] = useState(edition.bodyBlocks);
   const [lastSaved, setLastSaved] = useState<string | null>(null);
   const [revision, setRevision] = useState(edition.updatedAt);
   const [status, setStatus] = useState<"ready" | "saving" | "error" | "conflict">("ready");
@@ -125,8 +248,12 @@ export function StudioEditor({ edition, summary, sections, initialAnchor, bodyRe
   const [refreshing, startRefresh] = useTransition();
   const [focusMode, setFocusMode] = useState(false);
   const [panel, setPanel] = useState<"outline" | "settings">("settings");
-  const [insertAt, setInsertAt] = useState<{ after?: string; splitAt?: number; kind: StudioBlockInput["kind"] } | null>(null);
+  const [insertAt, setInsertAt] = useState<{ after?: string; splitAt?: number; kind: StudioBlockInput["kind"]; edit?: { id: string; initial: StudioBlockInput } } | null>(null);
+  const [removal, setRemoval] = useState<{ blockId: string; scope: "section" | "block"; expectedIds: string[]; title: string } | null>(null);
+  const [removeError, setRemoveError] = useState("");
+  const removeDialog = useRef<HTMLDialogElement>(null);
   const drawer = useRef<HTMLDialogElement>(null);
+  const publication = useRef<HTMLHeadingElement>(null);
   const writing = useRef<HTMLDivElement>(null);
   const subtitle = useRef<HTMLTextAreaElement>(null);
   const nextFocus = useRef<string | null>(null);
@@ -138,13 +265,14 @@ export function StudioEditor({ edition, summary, sections, initialAnchor, bodyRe
     return previous ? section !== previous : Boolean(section.heading.trim() || richTextPlainText(section.content).trim());
   }), [body, savedBody]);
   const dirty = metadataDirty || changedSections.length > 0;
-  const hasBody = edition.bodyBlocks.length > 0 || savedBody.length > 0;
+  const hasBody = storedBlocks.length > 0 || savedBody.length > 0;
   const valid = form.title.trim().length >= 4;
   const language = edition.language.toLowerCase();
   const locale = language === "es" || language === "en" ? language : null;
   const published = edition.published[0];
   const recoveryKey = `journal:studio:${edition.id}`;
-  const blocked = dirty || releasePending || status === "saving" || status === "conflict";
+  const mutationPendingOrStale = releasePending || status === "saving" || status === "conflict";
+  const blocked = dirty || mutationPendingOrStale;
   const confirmLabel = action === "publish" ? "Publicar" : action === "unpublish" ? "Retirar" : "Eliminar edición";
   const readOnly = !writable || releasePending;
   const saveDisabled = readOnly || !valid || status === "saving" || status === "conflict";
@@ -153,7 +281,15 @@ export function StudioEditor({ edition, summary, sections, initialAnchor, bodyRe
     return words + (text ? text.split(/\s+/u).length : 0);
   }, 0), [body]);
   const sectionByAnchor = new Map(body.map((section, index) => [section.anchorId, { section, index }]));
-  const storedAnchors = new Set(edition.bodyBlocks.flatMap(({ anchorId }) => anchorId ? [anchorId] : []));
+  const manuscript = storedBlocks.map((block) => {
+    const section = block.anchorId ? sectionByAnchor.get(block.anchorId)?.section : undefined;
+    return section ? { ...block, heading: section.heading, headingLevel: section.headingLevel } : block;
+  });
+  const storedAnchors = new Set(storedBlocks.flatMap(({ anchorId }) => anchorId ? [anchorId] : []));
+  const manuscriptRows = [
+    ...manuscript.map((block) => ({ block, text: block.anchorId ? sectionByAnchor.get(block.anchorId) : undefined })),
+    ...body.flatMap((section, index) => storedAnchors.has(section.anchorId) ? [] : [{ block: undefined, text: { section, index } }]),
+  ];
 
   const save = useCallback(async () => {
     if (locked.current || !writable || !valid || status === "conflict") return;
@@ -188,6 +324,13 @@ export function StudioEditor({ edition, summary, sections, initialAnchor, bodyRe
       if (!result.revision) throw new Error("missing_result");
       setSaved(form);
       if (bodyReady) setSavedBody(body.filter((section) => savedBody.includes(section) || changedSections.includes(section)));
+      if (result.savedSections) {
+        const savedSections = result.savedSections;
+        setStoredBlocks((current) => {
+          const ids = new Set(current.map(({ id }) => id));
+          return [...current, ...savedSections.filter(({ id }) => !ids.has(id))];
+        });
+      }
       setRevision(result.revision);
       setStatus("ready");
       setLastSaved(new Date().toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" }));
@@ -297,7 +440,8 @@ export function StudioEditor({ edition, summary, sections, initialAnchor, bodyRe
   }
 
   async function confirmAction() {
-    if (!writable || !locale || !action || blocked || locked.current || (action === "delete" && typedSlug !== edition.slug)) return;
+    if (!writable || !locale || !action || mutationPendingOrStale || locked.current ||
+      (action === "delete" ? typedSlug !== edition.slug : dirty)) return;
     const expected = action === "unpublish" ? published?.updatedAt : revision;
     if (!expected) return;
     locked.current = true;
@@ -324,23 +468,45 @@ export function StudioEditor({ edition, summary, sections, initialAnchor, bodyRe
     }
   }
 
-  async function insertBlock(block: StudioBlockInput) {
-    if (!insertAt || !writable || !bodyReady || blocked || locked.current) throw new Error("Guarda los cambios pendientes antes de insertar.");
+  useEffect(() => {
+    if (removal) removeDialog.current?.showModal();
+  }, [removal]);
+
+  async function saveStructure(command: Extract<StudioCommand, { action: "insertBlock" | "editBlock" | "deleteBlock" }>) {
+    if (!writable || !bodyReady || blocked || locked.current) throw new Error("Guarda los cambios pendientes y vuelve a intentarlo.");
     locked.current = true;
     setReleasing(true);
     try {
-      const result = await send({ action: "insertBlock", id: edition.id, revision, after: insertAt.after, splitAt: insertAt.splitAt, block });
-      if (!result.revision) throw new Error("missing_result");
-      setRevision(result.revision);
-      setInsertAt(null);
-      setMessage("Bloque guardado. Si todavía no aparece, recarga el borrador.");
-      startRefresh(() => router.refresh());
+      const result = await send(command);
+      const savedRevision = result.revision;
+      if (!savedRevision) throw new Error("missing_result");
+      setRevision(savedRevision);
+      setMessage(command.action === "deleteBlock" ? "Contenido eliminado del borrador." : "Bloque guardado.");
+      startRefresh(() => router.replace(`/admin/editorial/${edition.id}?revision=${encodeURIComponent(savedRevision)}`, { scroll: false }));
     } catch (cause) {
       if (cause instanceof Error && cause.message === "revision_conflict") setStatus("conflict");
       throw new Error(errorMessage(cause));
     } finally {
       locked.current = false;
       setReleasing(false);
+    }
+  }
+
+  async function insertBlock(block: StudioBlockInput) {
+    if (!insertAt) return;
+    await saveStructure(insertAt.edit ? { action: "editBlock", id: edition.id, revision, blockId: insertAt.edit.id, block }
+      : { action: "insertBlock", id: edition.id, revision, after: insertAt.after, splitAt: insertAt.splitAt, block });
+  }
+
+  async function removeBlock() {
+    if (!removal) return;
+    setRemoveError("");
+    try {
+      const { blockId, scope, expectedIds } = removal;
+      await saveStructure({ action: "deleteBlock", id: edition.id, revision, blockId, scope, expectedIds });
+      removeDialog.current?.close();
+    } catch (error) {
+      setRemoveError(error instanceof Error ? error.message : "No se pudo eliminar el contenido.");
     }
   }
 
@@ -406,6 +572,11 @@ export function StudioEditor({ edition, summary, sections, initialAnchor, bodyRe
             prefetch={false} target="_blank">Vista previa <ArrowUpRight aria-hidden="true" /></Link>)}
         {writable && <button type="button" className="button primary" onClick={() => void save()} disabled={saveDisabled}
           aria-keyshortcuts="Control+s Meta+s">Guardar borrador</button>}
+        {writable && locale && <button type="button" className="studio-writing-tool" aria-haspopup="dialog"
+          disabled={releasePending || status === "saving"} onClick={() => {
+            showPanel("settings");
+            requestAnimationFrame(() => publication.current?.focus());
+          }}>Publicar o eliminar</button>}
       </div>
     </header>
     <div className="studio-writing-paper">
@@ -430,18 +601,31 @@ export function StudioEditor({ edition, summary, sections, initialAnchor, bodyRe
               writing.current?.querySelector<HTMLElement>(".studio-writing-surface")?.focus();
             }
           }} />
-        {edition.bodyBlocks.map((block, index) => {
-          const text = block.anchorId ? sectionByAnchor.get(block.anchorId) : undefined;
-          const media = ["FigureBlock", "QuoteBlock", "CodeBlock", "CalloutBlock", "TableBlock"].includes(block.__typename);
-          return <div key={block.id} className="studio-manuscript-item">
-            {text ? renderSection(text.section, text.index, block.id) : media
+        {manuscriptRows.map(({ block, text }, index) => {
+          const media = block && ["FigureBlock", "QuoteBlock", "CodeBlock", "CalloutBlock", "TableBlock"].includes(block.__typename);
+          const edit = block && writable && bodyReady ? editableMedia(block) : undefined;
+          return <div key={text?.section.anchorId ?? block?.id} className="studio-manuscript-item">
+            {text ? renderSection(text.section, text.index, block?.id) : block && media
               ? <div className="studio-manuscript-media"><EditorialMediaBlock preview english={language === "en"}
                 block={{ ...block, asset: block.assets?.[0], caption: block.caption ?? block.title }} /></div>
-              : <p className="studio-muted">Bloque existente · {block.__typename}</p>}
-            {index < edition.bodyBlocks.length - 1 && insertButton(block.id)}
+              : <p className="studio-muted">Bloque existente · {block?.__typename}</p>}
+            {block && writable && bodyReady && <div className="studio-section-actions">
+              {edit && <button type="button" className="studio-writing-tool" aria-haspopup="dialog"
+                disabled={blocked} onClick={() => setInsertAt({ kind: edit.kind, edit: { id: block.id, initial: edit } })}>
+                {edit.kind === "heading" ? "Editar encabezado" : "Editar bloque"}
+              </button>}
+              <button type="button" className="studio-writing-tool studio-section-remove" aria-haspopup="dialog"
+                disabled={blocked} title={dirty ? "Guarda el borrador antes de eliminar contenido" : undefined} onClick={() => {
+                  const group = sectionRange(manuscript, block.id);
+                  setRemoveError("");
+                  setRemoval({ blockId: block.id, scope: group.length ? "section" : "block",
+                    expectedIds: (group.length ? group : [block]).map(({ id }) => id),
+                    title: block.heading?.trim() || (edit && "title" in edit ? edit.title : block.caption ?? "") });
+                }}>{block.heading?.trim() && block.__typename === "TextSection" ? "Eliminar sección" : "Eliminar bloque"}</button>
+            </div>}
+            {block && index < manuscriptRows.length - 1 && insertButton(block.id)}
           </div>;
         })}
-        {body.map((section, index) => storedAnchors.has(section.anchorId) ? null : renderSection(section, index))}
         {insertButton()}
         <footer className="studio-manuscript-footer">
           {writable && <button type="button" className="studio-writing-tool" disabled={releasePending || body.length >= 20}
@@ -452,7 +636,22 @@ export function StudioEditor({ edition, summary, sections, initialAnchor, bodyRe
       {recovery && <label className="studio-fields">Copia recuperada<textarea readOnly rows={8}
         value={[...fields.map(([name, label]) => `${label}\n${recovery[name]}`), recoveredText].join("\n\n")} /></label>}
     </div>
-    {insertAt && <StudioBlockComposer kind={insertAt.kind} onInsert={insertBlock} onClose={() => setInsertAt(null)} />}
+    {removal && <dialog ref={removeDialog} className="studio-link-dialog" aria-labelledby="studio-remove-content"
+      onClose={() => setRemoval(null)} onCancel={(event) => { if (releasePending) event.preventDefault(); }}>
+      <div className="studio-insert-link">
+        <h2 id="studio-remove-content">{removal.scope === "section" ? "Eliminar sección" : "Eliminar bloque"}</h2>
+        {removal.title && <p><strong>{removal.title}</strong></p>}
+        <p>{removal.expectedIds.length === 1 ? "Se quitará 1 bloque del borrador."
+          : `Se quitarán los ${removal.expectedIds.length} bloques de esta sección, incluidas sus subsecciones.`}</p>
+        {removeError && <p role="alert">{removeError}</p>}
+        <div className="studio-actions">
+          <button type="button" className="button secondary" disabled={releasePending} onClick={() => removeDialog.current?.close()}>Cancelar</button>
+          <button type="button" className="button studio-danger" disabled={blocked}
+            onClick={() => void removeBlock()}>{releasePending ? "Eliminando…" : "Confirmar eliminación"}</button>
+        </div>
+      </div>
+    </dialog>}
+    {insertAt && <StudioBlockComposer kind={insertAt.kind} initial={insertAt.edit?.initial} onInsert={insertBlock} onClose={() => setInsertAt(null)} />}
     <dialog ref={drawer} className="studio-writing-drawer" aria-labelledby="studio-writing-panel-title" onClose={() => setAction(null)}>
       <div className="studio-drawer-heading">
         <h2 id="studio-writing-panel-title">{panel === "outline" ? "Índice del artículo" : "Ajustes editoriales"}</h2>
@@ -482,7 +681,6 @@ export function StudioEditor({ edition, summary, sections, initialAnchor, bodyRe
             </details>}
           </li>)}
         </ol>
-        {edition.bodyBlocks.length > sections.length && <p className="studio-muted">Los bloques avanzados se conservan y se editan en Hygraph.</p>}
       </div> : <div className="studio-drawer-body studio-fields">
         <div className="studio-writing-route">
           <span>Ruta de la edición</span>
@@ -503,15 +701,19 @@ export function StudioEditor({ edition, summary, sections, initialAnchor, bodyRe
         {writable && <button type="button" className="button secondary" disabled={status === "saving" || releasePending}
           onClick={() => { recover(); drawer.current?.close(); }}>Recuperar cambios locales</button>}
         {locale && writable && <section className="studio-writing-release">
-          <h3>Publicación</h3>
+          <h3 ref={publication} tabIndex={-1}>Publicación</h3>
+          {blocked && action !== "delete" && !releasePending && status !== "saving" && <p role="status">{status === "conflict"
+            ? "Hay una revisión más reciente. Conserva tus cambios y recarga la edición."
+            : "Guarda el borrador antes de publicar o retirar la edición."}</p>}
           {action ? <div className="studio-confirm">
             <p>{confirmLabel} <strong>/{locale}/articulos/{edition.slug}</strong></p>
+            {action === "delete" && dirty && <p>Los cambios pendientes de este borrador se descartarán al eliminar la edición.</p>}
             {action === "delete" && <label>Escribe <code>{edition.slug}</code> para confirmar la eliminación permanente
               <input value={typedSlug} onChange={(event) => setTypedSlug(event.target.value)} disabled={releasePending} />
             </label>}
             <div className="studio-actions">
               <button type="button" className={action === "delete" ? "button studio-danger" : "button primary"}
-                disabled={blocked || (action === "delete" && typedSlug !== edition.slug)}
+                disabled={mutationPendingOrStale || (action === "delete" ? typedSlug !== edition.slug : dirty)}
                 onClick={() => void confirmAction()}>{action === "delete" ? "Eliminar definitivamente" : "Confirmar"}</button>
               <button type="button" className="button secondary" disabled={releasePending} onClick={() => setAction(null)}>Cancelar</button>
             </div>
@@ -519,7 +721,7 @@ export function StudioEditor({ edition, summary, sections, initialAnchor, bodyRe
             <button type="button" className="button primary" disabled={blocked || !hasBody}
               onClick={() => setAction("publish")}>{published ? "Publicar cambios" : "Publicar"}</button>
             {published && <button type="button" className="button secondary" disabled={blocked} onClick={() => setAction("unpublish")}>Retirar</button>}
-            <button type="button" className="button studio-danger" disabled={blocked}
+            <button type="button" className="button studio-danger" disabled={mutationPendingOrStale}
               onClick={() => { setTypedSlug(""); setAction("delete"); }}>Eliminar edición</button>
           </div>}
         </section>}

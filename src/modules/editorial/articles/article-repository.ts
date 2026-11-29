@@ -269,7 +269,7 @@ export async function getEditorialArticleDetail(locale: ArticleLocale, slug: str
     articleEdition(where: { routeKey: $routeKey }, stage: ${stage}${localeArgument ? `, locales: [${localeArgument}]` : ""}) {
       ${summaryFields(schema)}
       language dek summary { raw } seoTitle seoDescription author { name }
-      bodyBlocks {
+      bodyBlocks(first: 100) {
         __typename
         ... on TextSection { id ${schema.textSectionReady ? "anchorId heading headingLevel content { raw }" : ""} }
         ... on FigureBlock { id ${figureAsset} { url } alt caption }

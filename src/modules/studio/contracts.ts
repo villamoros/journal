@@ -3,6 +3,7 @@ import { plainParagraphs, studioRichText } from "./rich-text";
 import { journalBlocks } from "@/modules/editorial/articles/journal-block";
 
 export const studioId = z.string().min(4).max(80).regex(/^[a-z0-9_-]+$/i);
+export const markdownImportLimit = 150_000;
 const locale = z.enum(["es", "en"]);
 const slug = z.string().max(120).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 const revision = z.iso.datetime({ offset: true });
@@ -45,6 +46,11 @@ export const studioCommand = z.discriminatedUnion("action", [
     sections: studioSections.optional() }),
   z.strictObject({ action: z.literal("insertBlock"), id: studioId, revision, after: studioId.optional(),
     splitAt: z.number().int().min(1).max(399).optional(), block: studioBlockInput }),
+  z.strictObject({ action: z.literal("importMarkdown"), id: studioId, revision,
+    markdown: z.string().min(1).max(markdownImportLimit) }),
+  z.strictObject({ action: z.literal("editBlock"), id: studioId, revision, blockId: studioId, block: studioBlockInput }),
+  z.strictObject({ action: z.literal("deleteBlock"), id: studioId, revision, blockId: studioId,
+    scope: z.enum(["block", "section"]), expectedIds: z.array(studioId).min(1).max(100) }),
   z.strictObject({ action: z.enum(["publish", "unpublish"]), id: studioId, revision, locale, slug }),
   z.strictObject({ action: z.literal("delete"), id: studioId, revision, locale, slug }),
 ]);
