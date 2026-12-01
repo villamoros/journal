@@ -11,7 +11,10 @@ if ((!localHttp && origin.protocol !== "https:") || origin.username || origin.pa
 const checks = [
   { label: "Portada", path: "/es", matches: async (response) => /<h1\b/i.test(await response.text()) },
   { label: "Artículo", path: article, matches: async (response) => /<article\b/i.test(await response.text()) },
-  { label: "Sitemap", path: "/sitemap.xml", matches: async (response) => /<urlset\b/i.test(await response.text()) },
+  { label: "Sitemap", path: "/sitemap.xml", matches: async (response) => {
+    const xml = await response.text();
+    return /<urlset\b/i.test(xml) && /<loc>\s*https?:\/\/[^<]+<\/loc>/i.test(xml);
+  } },
   { label: "Readiness", path: "/api/health", matches: async (response) => (await response.json()).ready === true },
 ];
 

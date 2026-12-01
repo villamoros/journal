@@ -52,3 +52,9 @@ Readiness comprueba configuración de Clerk y Brevo. Liveness y readiness se ati
 - Con el build de producción ejecutado localmente, datos restaurados y una lectura real de Hygraph, readiness devolvió 200 degradado con Newsletter sin configurar. Al parar PostgreSQL pasó a 503 mientras liveness siguió en 200. Tras reiniciarlo, readiness regresó a 200. El diagnóstico con Clerk real agotó el tiempo de espera en localhost y su matriz de acceso sigue pendiente en Preview.
 - Se ejecutó el monitor contra un servidor de ensayo en la secuencia normal → 503 → recuperado. El intento con fallo generó la anotación esperada y código de salida 1. El envío mediante GitHub Actions queda pendiente de activar y comprobar contra el despliegue.
 - El sprint sigue abierto para la restauración en Neon y el ensayo de sesión con dueño y lector en Vercel Preview. La migración de Clerk en producción requiere acordar el mapeo de las cuentas antes del corte.
+
+## Ensayo remoto del 1 de diciembre de 2026
+
+- Neon confirmó que `main` es la rama de producción y que `journal-sprint-1-qa` se creó copiando únicamente el esquema. La rama de prueba vence el 2 de diciembre a las 02:00, hora de Bogotá.
+- Vercel guardó `DATABASE_URL` y `DATABASE_URL_UNPOOLED` exclusivamente para Preview en la rama Git `codex/sprint-1-operaciones`. El primer despliegue protegido devolvió 200 en liveness y readiness y 401 en diagnóstico sin sesión.
+- El primer sitemap de Preview se servía vacío con HTTP 200. Se configuró el origen canónico de esa rama y el monitor ahora exige al menos una URL en el XML.
