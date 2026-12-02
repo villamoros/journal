@@ -69,6 +69,10 @@ const articleSummarySchema = z.object({
   excerpt: z.string().nullable().optional(),
   coverAlt: z.string().nullable().optional(),
   coverAsset: z.object({ url: assetUrl }).nullable().optional(),
+  socialAsset: z.object({ url: assetUrl }).nullish(),
+  coverFigures: z.array(z.object({ asset: z.union([
+    z.object({ url: assetUrl }), z.array(z.object({ url: assetUrl })),
+  ]).nullish(), alt: z.string().nullish() })).default([]),
   readingMinutes: z.number().int().positive().nullable().optional(),
   publishedAt: z.iso.datetime({ offset: true }).nullish(),
   updatedAt: z.iso.datetime({ offset: true }),
@@ -135,11 +139,19 @@ function providerLocale(locale: ArticleLocale, schema: EditorialSchema) {
     ?? schema.locales.find((value) => value.toLowerCase().startsWith(`${locale}_`));
 }
 
-function summaryFields(schema: EditorialSchema) {
+function imageLocaleArgs(locale: ArticleLocale, schema: EditorialSchema) {
+  const locales = [...new Set([providerLocale(locale, schema), ...schema.locales].filter(Boolean))].join(", ");
+  return locales ? `(forceParentLocale: false, locales: [${locales}])` : "";
+}
+
+function summaryFields(schema: EditorialSchema, locale: ArticleLocale) {
   const has = (field: string) => schema.fields.has(field);
+  const artworkLocales = imageLocaleArgs(locale, schema);
   return [
     "editionId slug title excerpt publishedAt updatedAt",
-    has("coverAsset") && "coverAsset { url }",
+    has("coverAsset") && `coverAsset${artworkLocales} { url }`,
+    has("socialAsset") && `socialAsset${artworkLocales} { url }`,
+    has("bodyBlocks") && `coverFigures: bodyBlocks(first: 16) { ... on FigureBlock { asset${artworkLocales} { url } alt } }`,
     has("coverAlt") && "coverAlt",
     has("noIndex") && "noIndex",
     has("readingMinutes") ? "readingMinutes" : has("readIngMinutes") && "readingMinutes: readIngMinutes",
@@ -149,14 +161,17 @@ function summaryFields(schema: EditorialSchema) {
 }
 
 function mapSummary(raw: z.infer<typeof articleSummarySchema>): ArticleSummary {
+  const assigned = raw.coverAsset ?? raw.socialAsset;
+  const firstFigure = raw.coverFigures.flatMap(({ asset, alt }) => {
+    const image = Array.isArray(asset) ? asset[0] : asset;
+    return image ? [{ url: image.url, alt: alt ?? "" }] : [];
+  })[0];
   return {
     editionId: raw.editionId,
     slug: raw.slug,
     title: raw.title,
     excerpt: raw.excerpt ?? null,
-    cover: raw.coverAsset
-      ? { url: raw.coverAsset.url, alt: raw.coverAlt ?? raw.title }
-      : null,
+    cover: assigned ? { url: assigned.url, alt: raw.coverAlt ?? raw.title } : firstFigure ?? null,
     readingMinutes: raw.readingMinutes ?? null,
     publishedAt: raw.publishedAt ?? null,
     updatedAt: raw.updatedAt,
@@ -201,7 +216,7 @@ export async function listPublishedArticles(
   const locale = schema && providerLocale(input.locale, schema);
   const minutes = schema && !schema.fields.has("readingMinutes") ? "readIngMinutes" : "readingMinutes";
   const query = schema ? LIST_PUBLISHED_ARTICLES_QUERY
-    .replace(ARTICLE_SUMMARY_FIELDS, summaryFields(schema))
+    .replace(ARTICLE_SUMMARY_FIELDS, summaryFields(schema, input.locale))
     .replace("orderBy: publishedAt_DESC", `orderBy: ${input.sort === "short" ? `${minutes}_ASC` : "publishedAt_DESC"}`)
     .replace("stage: PUBLISHED\n    )", `stage: PUBLISHED${locale ? `\n      locales: [${locale}]` : ""}\n    )`)
     : LIST_PUBLISHED_ARTICLES_QUERY;
@@ -231,7 +246,7 @@ export async function getPublishedArticle(
   schema?: EditorialSchema,
 ): Promise<ArticleSummary | null> {
   const localeArgument = schema && providerLocale(locale, schema);
-  const query = schema ? GET_PUBLISHED_ARTICLE_QUERY.replace(ARTICLE_SUMMARY_FIELDS, summaryFields(schema))
+  const query = schema ? GET_PUBLISHED_ARTICLE_QUERY.replace(ARTICLE_SUMMARY_FIELDS, summaryFields(schema, locale))
     .replace("stage: PUBLISHED)", `stage: PUBLISHED${localeArgument ? `, locales: [${localeArgument}]` : ""})`) : GET_PUBLISHED_ARTICLE_QUERY;
   const raw = await execute(query, {
     routeKey: `${locale}/${slug}`,
@@ -261,13 +276,12 @@ const detailSchema = articleSummarySchema.extend({
 
 export async function getEditorialArticleDetail(locale: ArticleLocale, slug: string, execute: GraphqlExecutor, schema: EditorialSchema, stage: "PUBLISHED" | "DRAFT" = "PUBLISHED"): Promise<ArticleDetail | null> {
   const localeArgument = providerLocale(locale, schema);
-  const figureLocales = [...new Set([localeArgument, ...schema.locales].filter(Boolean))].join(", ");
-  const figureAsset = figureLocales ? `asset(forceParentLocale: false, locales: [${figureLocales}])` : "asset";
+  const figureAsset = `asset${imageLocaleArgs(locale, schema)}`;
   const otherLanguage = schema.languages.find((value) => value.toLowerCase() === (locale === "es" ? "en" : "es"));
   const has = (field: string) => schema.fields.has(field);
   const result = await execute(`query EditorialArticleDetail($routeKey: String!) {
     articleEdition(where: { routeKey: $routeKey }, stage: ${stage}${localeArgument ? `, locales: [${localeArgument}]` : ""}) {
-      ${summaryFields(schema)}
+      ${summaryFields(schema, locale)}
       language dek summary { raw } seoTitle seoDescription author { name }
       bodyBlocks(first: 100) {
         __typename

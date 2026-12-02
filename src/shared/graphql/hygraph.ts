@@ -48,13 +48,17 @@ export async function executeHygraphQuery<T>(
   }
 
   if (!response.ok) {
-    throw new HygraphRequestError(`Hygraph returned HTTP ${response.status}`, hygraphFailure(response.status));
+    const envelope = await response.json().catch(() => null) as GraphqlEnvelope<T> | null;
+    const messages = Array.isArray(envelope?.errors)
+      ? envelope.errors.flatMap((error) => typeof error?.message === "string" ? [error.message] : []) : [];
+    throw new HygraphRequestError(`Hygraph returned HTTP ${response.status}`,
+      envelope?.data ? "response" : hygraphFailure(response.status, messages));
   }
 
   const envelope = (await response.json()) as GraphqlEnvelope<T>;
   if (envelope.errors?.length) {
     throw new HygraphRequestError("Hygraph rejected the editorial query",
-      hygraphFailure(response.status, envelope.errors.map(({ message }) => message ?? "")));
+      envelope.data ? "response" : hygraphFailure(response.status, envelope.errors.map(({ message }) => message ?? "")));
   }
   if (!envelope.data) {
     throw new HygraphRequestError("Hygraph returned an empty response", "response");

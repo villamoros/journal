@@ -109,7 +109,14 @@ export function createStudioRepository(execute: GraphqlExecutor) {
       batches.at(-1)!.push(entry);
       size += bytes;
     }
-    if (batches.length === 1) return updateEdition(draft.id, { bodyBlocks: { create: entries }, ...(title ? { title } : {}) });
+    if (batches.length === 1) {
+      try {
+        return await updateEdition(draft.id, { bodyBlocks: { create: entries }, ...(title ? { title } : {}) });
+      } catch (error) {
+        if (error instanceof HygraphRequestError && ["permission", "request_limit", "schema", "validation"].includes(error.category)) throw error;
+        throw new StudioError(409, "markdown_import_partial", { cause: error });
+      }
+    }
 
     let revision = draft.updatedAt;
     let known = draft.bodyBlocks.map(({ id, __typename }) => ({ id, __typename }));
@@ -136,10 +143,10 @@ export function createStudioRepository(execute: GraphqlExecutor) {
           known.every(({ id }, index) => current.bodyBlocks[index]?.id === id)) {
           const rollback = await updateEdition(draft.id, { bodyBlocks: { delete: added.map(({ id, __typename }) => ({ [__typename]: { id } })) } })
             .catch(() => null);
-          if (rollback) throw new StudioError(422, "markdown_import_rolled_back");
+          if (rollback) throw new StudioError(422, "markdown_import_rolled_back", { cause: error });
         }
       }
-      throw new StudioError(409, "markdown_import_partial");
+      throw new StudioError(409, "markdown_import_partial", { cause: error });
     }
   }
 

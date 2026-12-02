@@ -9,6 +9,7 @@ import {
 import { queryPublishedDetail } from "@/modules/editorial/articles/article-service";
 import { HygraphRequestError } from "@/shared/graphql/hygraph";
 import { logger } from "@/shared/observability/logger";
+import { limitAnonymousRequest } from "@/shared/security/anonymous-rate-limit";
 
 type RouteContext = { params: Promise<{ slug: string }> };
 
@@ -17,6 +18,8 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
   let slug;
 
   try {
+    const limited = await limitAnonymousRequest(request, "editorial");
+    if (limited) return limited;
     const locale = articleLocaleSchema.parse(new URL(request.url).searchParams.get("locale") ?? "es");
     slug = parseArticleSlug((await context.params).slug);
     const article = await queryPublishedDetail(locale, slug);

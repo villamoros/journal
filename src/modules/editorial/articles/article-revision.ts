@@ -1,6 +1,6 @@
 import { setTimeout } from "node:timers/promises";
 
-function isCurrent(timestamp: string, expected: string) {
+export function isEditorialRevisionCurrent(timestamp: string, expected: string) {
   const current = Date.parse(timestamp);
   const desired = Date.parse(expected);
   if (current !== desired) return current > desired;
@@ -13,9 +13,9 @@ export async function waitForEditorialRevision<T extends { updatedAt: string }>(
 ) {
   let article = await read();
   for (const delay of [200, 400, 800]) {
-    if (article && isCurrent(article.updatedAt, expected)) return article;
+    if (article && isEditorialRevisionCurrent(article.updatedAt, expected)) return article;
     await setTimeout(delay);
     article = await read();
   }
-  return article && isCurrent(article.updatedAt, expected) ? article : null;
+  return article && isEditorialRevisionCurrent(article.updatedAt, expected) ? article : null;
 }

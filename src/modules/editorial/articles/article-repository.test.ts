@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { getEditorialArticleDetail, getPublishedArticle, listPublishedArticles, type EditorialSchema } from "./article-repository";
+import { articleArtwork, catalogArtwork } from "./editorial-artwork";
 
 const article = {
   editionId: "019a8cee-ff8f-7000-8000-000000000001",
@@ -36,6 +37,26 @@ const bilingualSchema: EditorialSchema = {
 };
 
 describe("article repository", () => {
+  it("uses an article's own image with a distinct illustration for each catalog discipline", async () => {
+    const figure = { url: "https://media.graphassets.com/figure" };
+    const social = { url: "https://media.graphassets.com/social" };
+    const schema = { ...bilingualSchema, fields: new Set([...bilingualSchema.fields, "socialAsset", "bodyBlocks"]) };
+    const execute = vi.fn().mockResolvedValue({
+      articleEditions: [
+        { ...article, socialAsset: social, coverFigures: [{ asset: [figure] }] },
+        { ...article, coverAsset: null, socialAsset: social, coverFigures: [{ asset: [figure] }] },
+        { ...article, coverAsset: null, coverFigures: [{}, { asset: [figure], alt: "Diagrama del artículo" }] },
+      ],
+      articleEditionsConnection: { aggregate: { count: 3 } },
+    });
+    const { items } = await listPublishedArticles({ locale: "es", page: 1, limit: 12 }, execute, schema);
+    expect(items.map((item) => articleArtwork(item).url)).toEqual([article.coverAsset.url, social.url, figure.url]);
+    expect(items[2].cover?.alt).toBe("Diagrama del artículo");
+    const subjects = ["software-architecture", "software-engineering", "artificial-intelligence", "product-design",
+      "product-management", "technology-strategy", "dev-sec-ops"];
+    expect(new Set(subjects.map((slug) => catalogArtwork(slug))).size).toBe(subjects.length);
+  });
+
   it("maps pagination and provider filters", async () => {
     const execute = vi.fn().mockResolvedValue({
       articleEditions: [article],

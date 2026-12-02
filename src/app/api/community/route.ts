@@ -10,6 +10,7 @@ import { loadEditorialDetail } from "@/modules/editorial/articles/article-servic
 import { isOwner } from "@/modules/identity/auth/owner-policy";
 import { accountPrivacyAuthorized } from "@/modules/privacy/session";
 import { logger } from "@/shared/observability/logger";
+import { limitAnonymousRequest } from "@/shared/security/anonymous-rate-limit";
 
 export const runtime = "nodejs";
 
@@ -46,6 +47,10 @@ export async function GET(request: Request) {
         return reply(await communityRepository().moderationQueue({ id: userId, name: "", owner: true }, query.page));
       }
       if (!await accountPrivacyAuthorized(userId)) return reply({ error: "privacy_authorization_required" }, 428);
+    }
+    if (!userId) {
+      const limited = await limitAnonymousRequest(request, "community");
+      if (limited) return limited;
     }
     const repository = communityRepository();
     const article = query.view === "article" ? await getPublishedArticle(query.locale, query.slug) : undefined;

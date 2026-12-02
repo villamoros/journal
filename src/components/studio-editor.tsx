@@ -24,6 +24,9 @@ const messages: Record<string, string> = {
   markdown_block_limit: "Un bloque supera los límites del Journal. Revisa la longitud del código, la cita o las dimensiones de la tabla.",
   markdown_import_rolled_back: "Hygraph rechazó un lote y Studio retiró los bloques que alcanzó a importar. Recarga el borrador antes de reintentar.",
   markdown_import_partial: "La importación se interrumpió. Recarga y revisa qué bloques quedaron guardados antes de volver a importar el archivo.",
+  import_confirmation_pending: "Hay una importación sin confirmar para esta revisión. Abre el borrador y revisa los bloques antes de continuar.",
+  import_operation_mismatch: "La operación corresponde a otra revisión o archivo. Abre el borrador para comprobar su estado.",
+  import_storage_unavailable: "El registro de importaciones no está disponible. El archivo sigue en tu equipo.",
   hygraph_permission: "El token de Studio carece del permiso de Hygraph para esta operación.",
   hygraph_request_limit: "Hygraph rechazó la solicitud por tamaño. Reduce la extensión del bloque o guarda los cambios en secciones más pequeñas.",
   hygraph_schema: "El esquema de Hygraph no admite un campo o componente que requiere esta operación.",
@@ -65,6 +68,15 @@ async function send(command: StudioCommand): Promise<{
 
 function errorMessage(cause: unknown) {
   return (cause instanceof Error && messages[cause.message]) || "La operación no se pudo confirmar. Revisa la edición en Hygraph antes de reintentar.";
+}
+
+function downloadDraft(filename: string, content: Blob) {
+  const url = URL.createObjectURL(content);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function StudioCreateForm({ writable }: { writable: boolean }) {
@@ -121,6 +133,11 @@ type StudioEditorProps = {
   initialAnchor: string; bodyReady: boolean; writable: boolean;
 };
 
+type PendingImport = { operationId: string; revision: string; fingerprint: string };
+const definiteImportFailures = new Set(["revision_conflict", "draft_missing", "section_limit", "markdown_empty",
+  "markdown_section_limit", "markdown_block_limit", "image_unavailable", "markdown_import_rolled_back",
+  "hygraph_permission", "hygraph_request_limit", "hygraph_schema", "hygraph_validation"]);
+
 export function StudioEditorEntry({ openEditor, ...props }: StudioEditorProps & { openEditor: boolean }) {
   const { edition, writable, bodyReady } = props;
   const router = useRouter();
@@ -130,6 +147,7 @@ export function StudioEditorEntry({ openEditor, ...props }: StudioEditorProps & 
   const [busy, setBusy] = useState(false);
   const [navigationPending, startNavigation] = useTransition();
   const pending = useRef(false);
+  const operation = useRef<PendingImport | undefined>(undefined);
   const appending = edition.bodyBlocks.length > 0 || edition.published.length > 0;
 
   function choose(candidate?: File) {
@@ -158,16 +176,33 @@ export function StudioEditorEntry({ openEditor, ...props }: StudioEditorProps & 
       setBusy(false);
       return;
     }
+    let storageKey: string | undefined;
     try {
-      const result = await send({ action: "importMarkdown", id: edition.id, revision: edition.updatedAt, markdown });
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(markdown));
+      const fingerprint = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      storageKey = `journal:studio-import:${edition.id}:${fingerprint}`;
+      let saved: PendingImport | null = null;
+      try { saved = JSON.parse(sessionStorage.getItem(storageKey) ?? "null"); } catch { /* Storage can be disabled. */ }
+      const previous = saved?.fingerprint === fingerprint && typeof saved.operationId === "string" && typeof saved.revision === "string" ? saved
+        : operation.current?.fingerprint === fingerprint ? operation.current : undefined;
+      const current = previous ?? { operationId: crypto.randomUUID(), revision: edition.updatedAt, fingerprint };
+      operation.current = current;
+      try { sessionStorage.setItem(storageKey, JSON.stringify(current)); } catch { /* Storage can be disabled. */ }
+      const result = await send({ action: "importMarkdown", id: edition.id, revision: current.revision, operationId: current.operationId, markdown });
       const revision = result.revision;
       if (!revision) throw new Error("missing_result");
+      operation.current = undefined;
+      try { sessionStorage.removeItem(storageKey); } catch { /* Storage can be disabled. */ }
       setFile(undefined);
       startNavigation(() => {
         router.replace(`/admin/editorial/${edition.id}?revision=${encodeURIComponent(revision)}`);
         setEditing(true);
       });
     } catch (cause) {
+      if (storageKey && cause instanceof Error && definiteImportFailures.has(cause.message)) {
+        operation.current = undefined;
+        try { sessionStorage.removeItem(storageKey); } catch { /* Storage can be disabled. */ }
+      }
       setError(errorMessage(cause));
     } finally {
       pending.current = false;
@@ -197,9 +232,13 @@ export function StudioEditorEntry({ openEditor, ...props }: StudioEditorProps & 
         <button className="button primary" type="submit" disabled={!file || busy || navigationPending}>
           {busy || navigationPending ? "Importando…" : "Importar y editar"}
         </button>
+        {error && file && <button className="button secondary" type="button" onClick={() => downloadDraft(file.name, file)}>
+          Descargar archivo
+        </button>}
         <button className="button secondary" type="button" disabled={busy || navigationPending} onClick={() => setEditing(true)}>
           {appending ? "Abrir editor" : "Escribir sin archivo"}
         </button>
+        {error && <a className="button secondary" href={`/admin/editorial/${edition.id}`}>Recargar borrador</a>}
       </div>
     </form>
   </div>;
@@ -635,6 +674,13 @@ function StudioEditor({ edition, summary, sections, initialAnchor, bodyReady, wr
       </form>
       {recovery && <label className="studio-fields">Copia recuperada<textarea readOnly rows={8}
         value={[...fields.map(([name, label]) => `${label}\n${recovery[name]}`), recoveredText].join("\n\n")} /></label>}
+      {(dirty || recovery) && <button className="button secondary" type="button" onClick={() => {
+        let copy = JSON.stringify({ revision, form, body }, null, 2);
+        if (recovery && !dirty) {
+          try { copy = sessionStorage.getItem(recoveryKey) ?? copy; } catch { /* Storage can be disabled. */ }
+        }
+        downloadDraft(`${edition.slug}-borrador.json`, new Blob([copy], { type: "application/json" }));
+      }}>Exportar copia del borrador</button>}
     </div>
     {removal && <dialog ref={removeDialog} className="studio-link-dialog" aria-labelledby="studio-remove-content"
       onClose={() => setRemoval(null)} onCancel={(event) => { if (releasePending) event.preventDefault(); }}>

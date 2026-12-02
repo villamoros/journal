@@ -19,6 +19,7 @@ const draft = {
 };
 const save = { action: "save", id: draft.id, revision, title: "Otra arquitectura", dek: "", excerpt: "", seoTitle: "", seoDescription: "" } as const;
 const release = { id: draft.id, slug: draft.slug, locale: "es" } as const;
+const importCommand = { action: "importMarkdown", id: draft.id, revision, operationId: "550e8400-e29b-41d4-a716-446655440000" } as const;
 
 describe("Studio editorial repository", () => {
   it("deletes a section and its subordinate blocks while preserving the next section", async () => {
@@ -47,7 +48,7 @@ describe("Studio editorial repository", () => {
       .mockResolvedValueOnce({ result: { id: draft.id, updatedAt: newer } });
     const markdown = ["# Diseño modular", "", "```ts", "const n = 1;", "```", "", "Texto entre bloques.", "",
       "```py", "print(2)", "```"].join("\n");
-    await expect(createStudioRepository(execute).mutate({ action: "importMarkdown", id: draft.id, revision, markdown })).resolves.toBe(newer);
+    await expect(createStudioRepository(execute).mutate({ ...importCommand, markdown })).resolves.toBe(newer);
     expect(execute.mock.calls[1][1]).toMatchObject({ data: { title: "Diseño modular", bodyBlocks: { create: [
       { CodeBlock: { data: { language: "typescript", code: "const n = 1;" } } },
       { TextSection: { data: { content: plainParagraphs("Texto entre bloques.") } } },
@@ -73,10 +74,28 @@ describe("Studio editorial repository", () => {
       }
       return { articleEdition: added.length ? { ...draft, updatedAt: newer, bodyBlocks: [...draft.bodyBlocks, ...added] } : draft };
     });
-    await expect(createStudioRepository(execute).mutate({ action: "importMarkdown", id: draft.id, revision, markdown }))
+    await expect(createStudioRepository(execute).mutate({ ...importCommand, markdown }))
       .rejects.toMatchObject({ code: "markdown_import_rolled_back" });
     expect(execute.mock.calls.filter(([query]) => query.includes("StudioImportBatch"))).toHaveLength(2);
     expect(execute.mock.calls.at(-1)?.[0]).toContain("StudioUpdateEdition");
+  });
+
+  it("leaves acknowledged batches intact if the next batch might already have committed", async () => {
+    const markdown = Array.from({ length: 16 }, (_, index) =>
+      `## Sección ${index + 1}\n\n${"Una frase con **negrita** y `código`. ".repeat(30)}`).join("\n\n");
+    let batch = 0;
+    const execute = vi.fn<GraphqlExecutor>(async (query, variables) => {
+      if (query.includes("StudioEdition")) return { articleEdition: draft };
+      if (!query.includes("StudioImportBatch") || batch++) throw new HygraphRequestError("Unknown outcome", "timeout");
+      const data = variables.data as { bodyBlocks: { create: unknown[] } };
+      return { result: { id: draft.id, updatedAt: newer, bodyBlocks: [
+        ...draft.bodyBlocks, ...data.bodyBlocks.create.map((_, index) => ({ id: `batch-${index}`, __typename: "TextSection" })),
+      ] } };
+    });
+    await expect(createStudioRepository(execute).mutate({ ...importCommand, markdown }))
+      .rejects.toMatchObject({ code: "markdown_import_partial" });
+    expect(execute.mock.calls.filter(([query]) => query.includes("StudioImportBatch"))).toHaveLength(2);
+    expect(execute.mock.calls.some(([query]) => query.includes("StudioUpdateEdition"))).toBe(false);
   });
 
   it("keeps both parts of a text section when inserting a newsletter between paragraphs", async () => {

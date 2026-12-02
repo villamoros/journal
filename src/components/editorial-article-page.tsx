@@ -10,6 +10,7 @@ import { ArticleHeroActions } from "./article-actions";
 import { CommunityDiscussions } from "./community-discussions";
 import { EditorialRichText } from "./editorial-rich-text";
 import { EditorialMediaBlock } from "./editorial-media-block";
+import { articleArtwork } from "@/modules/editorial/articles/editorial-artwork";
 import { HomeHeader } from "./home-header";
 import { ArrowRight, CheckSquare, Layers } from "./icons";
 import { ReadingControls, ReadingTime } from "./reader-article-controls";
@@ -99,6 +100,7 @@ export function EditorialArticle({ locale, article, related = [], preview = fals
   const other = es ? "en" : "es";
   const alternate = article.translationSlug ? articlePath(other, article.translationSlug) : null;
   const readerArticle = { id: article.editionId, locale, title: article.title, slug: article.slug };
+  const cover = articleArtwork(article);
   const anchors = articleAnchors(article.bodyBlocks);
   const toc = article.bodyBlocks.flatMap((block, index) => block.__typename === "TextSection" && block.heading
     ? [{ heading: block.heading, anchor: anchors[index] }] : []);
@@ -109,7 +111,7 @@ export function EditorialArticle({ locale, article, related = [], preview = fals
     <main className="article-page" lang={locale}>
       {preview ? <p className="content-source page-shell" role="status">{es ? "Vista previa del borrador" : "Draft preview"}</p> : null}
       <header className="article-hero">
-        <Image src={article.cover?.url ?? "/images/editorial/coastal-cliffs.png"} alt={article.cover?.alt ?? ""} fill sizes="100vw" unoptimized={Boolean(article.cover)} />
+        <Image src={cover.url} alt={cover.alt} fill sizes="100vw" unoptimized={Boolean(article.cover)} />
         <div className="article-hero-overlay" />
         <div className="article-hero-content page-shell">
           {article.disciplines.length ? <div className="article-kicker"><span />{article.disciplines.map(({ name }) => name).join(" · ")}</div> : null}
@@ -139,7 +141,12 @@ export function EditorialArticle({ locale, article, related = [], preview = fals
         </aside>
         <article className="article-body">
           {article.summary ? <div className="article-summary"><CheckSquare /><div><EditorialRichText raw={article.summary.raw} /></div></div> : null}
-          {article.bodyBlocks.map((block, index) => <ArticleBlock key={block.id} block={block} anchor={anchors[index]} english={!es} />)}
+          {article.bodyBlocks.map((block, index) => {
+            if (index === 0 && block.__typename === "FigureBlock" && block.asset?.url === cover.url) {
+              return block.caption ? <figure className="editorial-figure" key={block.id}><figcaption>{block.caption}</figcaption></figure> : null;
+            }
+            return <ArticleBlock key={block.id} block={block} anchor={anchors[index]} english={!es} />;
+          })}
           {preview ? null : <ReadingControls article={readerArticle} trackable={article.bodyBlocks.length > 0} />}
           {!alternate && !preview ? <p className="editorial-translation-note">{es ? "Este artículo aún no está disponible en inglés." : "This article is not yet available in Spanish."}</p> : null}
           {preview ? null : <CommunityDiscussions locale={locale} source={{ view: "article", slug: article.slug }} />}

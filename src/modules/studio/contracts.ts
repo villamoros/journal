@@ -47,7 +47,7 @@ export const studioCommand = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("insertBlock"), id: studioId, revision, after: studioId.optional(),
     splitAt: z.number().int().min(1).max(399).optional(), block: studioBlockInput }),
   z.strictObject({ action: z.literal("importMarkdown"), id: studioId, revision,
-    markdown: z.string().min(1).max(markdownImportLimit) }),
+    operationId: z.uuid(), markdown: z.string().min(1).max(markdownImportLimit) }),
   z.strictObject({ action: z.literal("editBlock"), id: studioId, revision, blockId: studioId, block: studioBlockInput }),
   z.strictObject({ action: z.literal("deleteBlock"), id: studioId, revision, blockId: studioId,
     scope: z.enum(["block", "section"]), expectedIds: z.array(studioId).min(1).max(100) }),
@@ -80,7 +80,7 @@ export type DraftListItem = z.output<typeof draftListItem>;
 export type DraftEdition = z.output<typeof draftEdition>;
 
 export class StudioError extends Error {
-  constructor(readonly status: number, readonly code: string) {
-    super(code);
+  constructor(readonly status: number, readonly code: string, options?: ErrorOptions) {
+    super(code, options);
   }
 }

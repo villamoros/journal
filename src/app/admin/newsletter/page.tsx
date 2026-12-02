@@ -41,7 +41,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
         <div className="studio-panel-heading"><h2>Vista previa guardada</h2>{draft && <nav className="studio-tabs" aria-label="Idioma de la vista previa">
           {(["es", "en"] as const).map((lang) => <Link key={lang} href={`/admin/newsletter?id=${draft.id}&lang=${lang}`} aria-current={lang === language ? "page" : undefined}>{lang.toUpperCase()}</Link>)}
         </nav>}</div>
-        <Image src="/images/editorial/coastal-cliffs.png" alt="" width={780} height={290} />
+        <Image src="/images/editorial/lighthouse.webp" alt="" width={780} height={300} />
         <div lang={language}><small>Villamoros Journal</small><h3>{subject || (language === "en" ? "Subject" : "Asunto")}</h3>
           <p>{body || (language === "en" ? "The saved edition will appear here." : "El contenido guardado de la edición aparecerá aquí.")}</p></div>
       </section>

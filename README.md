@@ -6,7 +6,7 @@ Implementation of the bilingual editorial platform and Journal Studio.
 
 - Next.js Route Handlers on the default Node.js runtime.
 - Environment validation without hard-coded credentials.
-- Liveness/readiness endpoint at `GET /api/health`.
+- Liveness at `GET /api/health/live`, readiness at `GET /api/health`, and owner-only diagnostics at `GET /api/health/diagnostics`.
 - Signed Hygraph webhook receiver at `POST /api/webhooks/hygraph`.
 - Signed Clerk profile synchronization at `POST /api/webhooks/clerk`.
 - Public editorial contracts at `GET /api/editorial/articles` and
@@ -29,7 +29,7 @@ npm run lint
 npm run build
 ```
 
-Use Node.js 24 (`.nvmrc`). Set `DATABASE_URL` in `.env.local` to a local PostgreSQL database or a Neon development branch and run `npm run db:migrate`. For PostgreSQL integration tests, set `TEST_DATABASE_URL` to a dedicated disposable database with permission to create schemas. CI supplies this database. Without it, the PostgreSQL integration tests are skipped. `/api/health` reports database readiness separately from provider credential presence.
+Use Node.js 24 (`.nvmrc`). Set `DATABASE_URL` in `.env.local` to a local PostgreSQL database or a Neon development branch and run `npm run db:migrate`. For PostgreSQL integration tests, set `TEST_DATABASE_URL` to a dedicated disposable database with permission to create schemas. CI supplies this database. Without it, the PostgreSQL integration tests are skipped. `/api/health` reports readiness. The owner can check individual integrations in diagnostics.
 
 The [CI workflow](.github/workflows/ci.yml) runs on pushes and pull requests once the repository is hosted on GitHub. It installs from the lockfile, runs lint, generates Next.js route types before type-checking, runs unit tests, builds the application, and scans Git history with Gitleaks.
 
@@ -72,7 +72,7 @@ Community data uses the same PostgreSQL database as Studio. Stop writes from the
 1. Connect the Neon integration to the Journal's Vercel project. Use separate database branches for Production, Preview and Development. Supply the pooled Neon URL as the server-only `DATABASE_URL`.
 2. Run `npm run db:migrate` explicitly against each intended branch before deploying to it. The script prefers `DATABASE_URL_UNPOOLED` when present and applies the numbered SQL migrations with a transaction, lock and checksum. Use the direct Neon URL for migration jobs. Application startup and builds leave the database schema untouched.
 3. Configure the Clerk signing secret and Hygraph signing secret and point their events to `/api/webhooks/clerk` and `/api/webhooks/hygraph`. The routes persist validated events in PostgreSQL. Older Supabase migrations are historical.
-4. Verify `databaseReady: true` at `/api/health`, then sign in and test a reader write, a community post and a Studio draft against the Preview database.
+4. Verify HTTP 200 and `ready: true` at `/api/health`, then sign in and test a reader write, a community post and a Studio draft against the Preview database. See the [Sprint 1 runbook](docs/sprint-1-operaciones.md) for the identity rehearsal, database recovery and synthetic monitor.
 
 Start with the [operational handoff](docs/fase-0/README.md#handoff-operativo) for current status, open decisions, and the next editorial increment. Architecture and product decisions live in [`docs/fase-0/`](docs/fase-0/README.md).
 See the [public Journal audit](docs/auditoria-journal-publico.md) for the remaining reader and privacy work.

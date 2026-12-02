@@ -6,12 +6,15 @@ import { parseArticleListQuery } from "@/modules/editorial/articles/article-cont
 import { queryPublishedFeed } from "@/modules/editorial/articles/article-service";
 import { HygraphRequestError } from "@/shared/graphql/hygraph";
 import { logger } from "@/shared/observability/logger";
+import { limitAnonymousRequest } from "@/shared/security/anonymous-rate-limit";
 
 export async function GET(request: Request): Promise<Response> {
   const requestId = randomUUID();
   let input;
 
   try {
+    const limited = await limitAnonymousRequest(request, "editorial");
+    if (limited) return limited;
     input = parseArticleListQuery(new URL(request.url).searchParams);
     const result = await queryPublishedFeed(input);
 

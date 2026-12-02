@@ -9,6 +9,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    maxWorkers: 3,
     coverage: {
       reporter: ["text", "json", "html"],
     },

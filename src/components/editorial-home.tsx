@@ -3,6 +3,7 @@ import Link from "next/link";
 import { connection } from "next/server";
 
 import type { ArticleLocale } from "@/modules/editorial/articles/article-contract";
+import { articleArtwork } from "@/modules/editorial/articles/editorial-artwork";
 import { loadEditorialFeed } from "@/modules/editorial/articles/article-service";
 import { loadEditorialCatalog } from "@/modules/editorial/articles/editorial-catalog";
 import { HomeHeader } from "./home-header";
@@ -28,7 +29,9 @@ export async function EditorialHome({ locale }: { locale: ArticleLocale }) {
           <p>{es ? "Escribo sobre arquitectura, ingeniería e inteligencia artificial a partir de problemas concretos. Qué opciones teníamos, qué pesó en la decisión y qué aprendimos al llevarla a producción." : "I write about architecture, engineering and AI through concrete problems. What options we had, what shaped the decision and what we learned in production."}</p>
           <div className="hero-actions"><Link href={`${prefix}/articulos`} className="button primary">{es ? "Explorar artículos" : "Explore articles"} <ArrowUpRight /></Link></div>
         </div>
-        <FeaturedCarousel locale={locale} slides={articles.map(({ slug, title, cover }) => ({ slug, title, cover }))} />
+        <FeaturedCarousel locale={locale} slides={articles.map((article) => ({
+          slug: article.slug, title: article.title, cover: articleArtwork(article),
+        }))} />
       </section>
       <nav className="pathways page-shell" aria-label={es ? "Explorar el Journal" : "Explore the Journal"}>
         {paths.map(([path, label, description], index) => <Link href={`${prefix}/${path}`} key={path}><em>0{index + 1} /</em><span><strong>{label}</strong><small>{description}</small></span></Link>)}
@@ -40,7 +43,7 @@ export async function EditorialHome({ locale }: { locale: ArticleLocale }) {
             {articles.map((article) => {
               const href = `${prefix}/articulos/${article.slug}`;
               return <article className="article-card" key={article.editionId}>
-                <Link href={href} className="article-image" aria-label={article.title}><Image src={article.cover?.url ?? "/images/editorial/coastal-cliffs.png"} alt="" fill sizes="(max-width: 700px) 100vw, 26vw" unoptimized={Boolean(article.cover)} /></Link>
+                <Link href={href} className="article-image" aria-label={article.title}><Image src={articleArtwork(article).url} alt="" fill sizes="(max-width: 700px) 100vw, 26vw" unoptimized={Boolean(article.cover)} /></Link>
                 <small>{article.disciplines.map(({ name }) => name).join(" · ")}</small>
                 <h3><Link href={href}>{article.title}</Link></h3>
                 {article.readingMinutes ? <footer>{article.readingMinutes} min</footer> : null}

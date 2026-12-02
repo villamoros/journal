@@ -41,7 +41,7 @@ export function FeaturedCarousel({ slides, locale }: { slides: Slide[]; locale: 
     onFocus={() => setFocus(true)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocus(false); }}>
     <div className="hero-frame">
       <Image src={slide?.cover?.url ?? "/images/editorial/coastal-cliffs.png"} alt={slide?.cover?.alt ?? ""} fill
-        sizes="(max-width: 900px) 100vw, 48vw" unoptimized={Boolean(slide?.cover)} />
+        sizes="(max-width: 900px) 100vw, 48vw" unoptimized={slide?.cover?.url.startsWith("https://")} />
     </div>
     <div aria-live={playing ? "off" : "polite"} className="featured-carousel-note">
       {slide ? <Link href={`/${locale}/articulos/${slide.slug}`} className="featured-note">

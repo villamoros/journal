@@ -3,6 +3,7 @@ import Link from "next/link";
 
 import { articleListQuerySchema, type ArticleListQuery, type ArticleLocale } from "@/modules/editorial/articles/article-contract";
 import { loadEditorialArchive } from "@/modules/editorial/articles/article-service";
+import { articleArtwork } from "@/modules/editorial/articles/editorial-artwork";
 import { ArrowRight, Search } from "./icons";
 
 const copy = {
@@ -52,7 +53,7 @@ export async function ArticleArchive({ locale, params }: { locale: ArticleLocale
               const href = `${path}/${article.slug}`;
               const date = article.publishedAt ? new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "America/Bogota" }).format(new Date(article.publishedAt)) : null;
               return <article className="archive-article" key={article.editionId}>
-                <Link href={href} className="archive-article-image" aria-label={article.title}><Image src={article.cover?.url ?? "/images/editorial/coastal-cliffs.png"} alt="" fill sizes="(max-width: 680px) 38vw, 13vw" unoptimized={Boolean(article.cover)} /></Link>
+                <Link href={href} className="archive-article-image" aria-label={article.title}><Image src={articleArtwork(article).url} alt="" fill sizes="(max-width: 680px) 38vw, 13vw" unoptimized={Boolean(article.cover)} /></Link>
                 <div className="archive-article-copy">
                   {article.disciplines.length ? <small><span />{article.disciplines.map(({ name }) => name).join(" · ")}</small> : null}
                   <h3><Link href={href}>{article.title}</Link></h3>

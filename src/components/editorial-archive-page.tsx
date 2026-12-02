@@ -33,7 +33,7 @@ export async function EditorialArchivePage({ locale, searchParams }: EditorialAr
               <h1>{es ? "Archivo editorial" : "Editorial archive"}</h1>
               <p>{es ? "Ensayos, artículos y reflexiones sobre ingeniería de software, arquitectura e inteligencia artificial." : "Essays and articles on software engineering, architecture and artificial intelligence."}</p>
             </div>
-            <div className="archive-intro-image"><Image src="/images/editorial/coastal-cliffs.png" alt="" fill sizes="(max-width: 900px) 100vw, 38vw" /></div>
+            <div className="archive-intro-image"><Image src="/images/editorial/ruins.webp" alt="" fill sizes="(max-width: 900px) 100vw, 38vw" /></div>
           </header>
           <ArticleArchive locale={locale} params={params} />
         </div>
