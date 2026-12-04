@@ -58,6 +58,10 @@ export function StudioRichEditor({ value, readOnly, label, onChange, renderInser
 
   useEffect(() => { editor?.setEditable(!readOnly, false); }, [editor, readOnly]);
   useEffect(() => {
+    const dialog = linkDialog.current;
+    if (linkEdit && dialog && !dialog.open) dialog.showModal();
+  }, [linkEdit]);
+  useEffect(() => {
     if (!editor || value === lastEdited.current) return;
     lastEdited.current = value;
     editor.commands.setContent(toEditorDocument(value), { emitUpdate: false });
@@ -69,7 +73,6 @@ export function StudioRichEditor({ value, readOnly, label, onChange, renderInser
     const href = editor.getAttributes("link").href;
     setLinkEdit({ address: typeof href === "string" ? href : "", from, to, linked: editor.isActive("link") });
     setLinkError(false);
-    linkDialog.current?.showModal();
   }
 
   function applyLink() {
@@ -83,11 +86,11 @@ export function StudioRichEditor({ value, readOnly, label, onChange, renderInser
     linkDialog.current?.close();
   }
 
-  const formatActions = editor && <>
-    <button type="button" aria-label="Negrita" title="Negrita" aria-pressed={Boolean(selection?.bold)} onClick={() => editor.chain().focus().toggleBold().run()}><b>N</b></button>
-    <button type="button" aria-label="Cursiva" title="Cursiva" aria-pressed={Boolean(selection?.italic)} onClick={() => editor.chain().focus().toggleItalic().run()}><i>C</i></button>
-    <button type="button" aria-label="Código en línea" title="Código en línea" aria-pressed={Boolean(selection?.code)} onClick={() => editor.chain().focus().toggleCode().run()}><code>&lt;/&gt;</code></button>
-    <button type="button" disabled={!selection?.canLink} aria-label="Enlace" aria-haspopup="dialog" onClick={openLink}>Enlace</button>
+  const formatActions = (tabIndex?: number) => editor && <>
+    <button type="button" tabIndex={tabIndex} aria-label="Negrita" title="Negrita" aria-pressed={Boolean(selection?.bold)} onClick={() => editor.chain().focus().toggleBold().run()}><b>N</b></button>
+    <button type="button" tabIndex={tabIndex} aria-label="Cursiva" title="Cursiva" aria-pressed={Boolean(selection?.italic)} onClick={() => editor.chain().focus().toggleItalic().run()}><i>C</i></button>
+    <button type="button" tabIndex={tabIndex} aria-label="Código en línea" title="Código en línea" aria-pressed={Boolean(selection?.code)} onClick={() => editor.chain().focus().toggleCode().run()}><code>&lt;/&gt;</code></button>
+    <button type="button" tabIndex={tabIndex} disabled={!selection?.canLink} aria-label="Enlace" aria-haspopup="dialog" onClick={openLink}>Enlace</button>
   </>;
 
   return <div className="studio-rich-editor">
@@ -97,23 +100,22 @@ export function StudioRichEditor({ value, readOnly, label, onChange, renderInser
         if (target.value === "p") chain.setParagraph().run();
         else chain.setHeading({ level: target.value === "2" ? 2 : 3 }).run();
       }}><option value="p">Párrafo</option><option value="2">Encabezado 2</option><option value="3">Encabezado 3</option></select>
-      {formatActions}
+      {formatActions()}
       <button type="button" aria-label="Lista con viñetas" aria-pressed={Boolean(selection?.bulletList)}
         onClick={() => editor.chain().focus().toggleBulletList().run()}>• Lista</button>
       <button type="button" aria-label="Lista numerada" aria-pressed={Boolean(selection?.orderedList)}
         onClick={() => editor.chain().focus().toggleOrderedList().run()}>1. Lista</button>
     </div>}
-    {editor && !readOnly && <BubbleMenu editor={editor} className="studio-bubble-menu" role="group" aria-label="Formato de la selección"
+    {editor && !readOnly && <BubbleMenu editor={editor} className="studio-bubble-menu" aria-hidden="true"
       updateDelay={80} options={{ strategy: "fixed", placement: "top", offset: 10, flip: true, shift: { padding: 12 } }}
       onMouseDown={(event) => event.preventDefault()}>
-      {formatActions}
+      {formatActions(-1)}
     </BubbleMenu>}
     <dialog ref={linkDialog} className="studio-link-dialog" aria-label="Insertar enlace" onClose={() => {
       setLinkEdit(null);
-      editor?.commands.focus();
     }}>
       {linkEdit && editor && <div className="studio-insert-link">
-      <label>Destino del enlace<input ref={(node) => node?.focus()} type="text" inputMode="url" maxLength={2048} placeholder="https://…" value={linkEdit.address}
+      <label>Destino del enlace<input type="text" inputMode="url" maxLength={2048} placeholder="https://…" value={linkEdit.address}
         onChange={(event) => { setLinkEdit({ ...linkEdit, address: event.target.value }); setLinkError(false); }}
         onKeyDown={(event) => {
           if (event.key === "Enter") { event.preventDefault(); applyLink(); }

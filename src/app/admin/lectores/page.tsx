@@ -18,7 +18,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const result = await loadStudioData(() => studioReaders(query, filter, page));
   const link = (view: ReaderFilter, next = 1) => `/admin/lectores?${new URLSearchParams({ q: query, filter: view, page: String(next) })}`;
   return <StudioShell active="/admin/lectores" title="Lectores" description="Consulta los lectores registrados y la actividad de sus cuentas.">
-    <StudioMetrics items={[{ label: "Cuentas registradas en Clerk", value: result.available ? result.data.total : undefined }]} />
+    <StudioMetrics items={[{ label: "Cuentas registradas", value: result.available ? result.data.total : undefined, source: "Clerk", caption: "Total del directorio" }]} />
     <div className="studio-work-area">
       <section className="studio-panel">
         <nav className="studio-tabs" aria-label="Filtrar lectores">
@@ -48,7 +48,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
           {page < 500 && result.data.hasNext && <Link href={link(filter, page + 1)}>Siguiente →</Link>}
         </nav>}
       </section>
-      <aside className="studio-panel"><h2>Perfil de la audiencia</h2><dl className="studio-list">
+      <aside className="studio-panel"><h2>Actividad de las cuentas en Clerk</h2><dl className="studio-list">
         <div><dt>Activos</dt><dd>Actividad en los últimos 30 días</dd></div>
         <div><dt>Nuevos</dt><dd>Registro en los últimos 30 días</dd></div>
       </dl><p className="studio-muted">El progreso de lectura se guarda en la cuenta de cada lector.</p></aside>

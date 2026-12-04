@@ -40,6 +40,10 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (functionalStorage === undefined) {
+      queueMicrotask(() => setResolvedTheme(document.documentElement.dataset.theme === "ink" ? "dark" : "light"));
+      return;
+    }
     let stored: string | null = null;
     try {
       if (functionalStorage) {
@@ -67,12 +71,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, [accountTheme, apply, functionalStorage, userId]);
 
   useEffect(() => {
-    if (preference !== "system") return;
+    if (preference !== "system" || functionalStorage === undefined) return;
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     const update = () => apply("system");
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
-  }, [apply, preference]);
+  }, [apply, functionalStorage, preference]);
 
   const setPreference = useCallback((next: ThemePreference) => {
     visitPreference.current = next;
@@ -84,7 +88,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     if (!studio && userId) void updateReader({ action: "theme", value: next });
   }, [apply, functionalStorage, studio, updateReader, userId]);
 
-  const toggleTheme = useCallback(() => setPreference(resolvedTheme === "dark" ? "light" : "dark"), [resolvedTheme, setPreference]);
+  const toggleTheme = useCallback(() => setPreference(document.documentElement.dataset.theme === "ink" ? "light" : "dark"), [setPreference]);
   const value = useMemo(() => ({ preference, resolvedTheme, setPreference, toggleTheme }), [preference, resolvedTheme, setPreference, toggleTheme]);
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

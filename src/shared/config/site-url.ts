@@ -2,8 +2,7 @@ import "server-only";
 
 export function journalSiteUrl(): URL | null {
   try {
-    const fallback = process.env.VERCEL_ENV === "production" ? "https://journal.villamoros.tech" : "";
-    const url = new URL(process.env.JOURNAL_SITE_URL || fallback);
+    const url = new URL(process.env.JOURNAL_SITE_URL?.trim() || "https://journal.villamoros.tech");
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
     return new URL(url.origin);
   } catch {
@@ -11,9 +10,14 @@ export function journalSiteUrl(): URL | null {
   }
 }
 
-export function journalHomeAlternates(locale: "es" | "en") {
+export function journalPathAlternates(locale: "es" | "en", path = "", paired = true) {
   const origin = journalSiteUrl();
-  const es = origin ? new URL("/es", origin).href : "/es";
-  const en = origin ? new URL("/en", origin).href : "/en";
-  return { canonical: locale === "es" ? es : en, languages: { es, en, "x-default": es } };
+  const absolute = (value: string) => origin ? new URL(value, origin).href : value;
+  const es = absolute(`/es${path}`);
+  const en = absolute(`/en${path}`);
+  return {
+    canonical: locale === "es" ? es : en,
+    languages: paired ? { es, en, ...(path === "" && { "x-default": es }) } : undefined,
+    types: { "application/rss+xml": absolute(`/${locale}/rss.xml`) },
+  };
 }

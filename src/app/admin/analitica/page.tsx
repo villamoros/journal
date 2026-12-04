@@ -14,25 +14,25 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const today = studioDay();
   const start = Date.parse(`${today}T00:00:00-05:00`) - (days - 1) * 86_400_000;
   const [activity, readers, published] = await Promise.all([
-    loadStudioData(() => studioActivity(start)), loadStudioData(studioReaderCount),
+    loadStudioData(() => studioActivity(start, start + days * 86_400_000)), loadStudioData(studioReaderCount),
     loadStudioData(() => studioRepository().list({ stage: "PUBLISHED", page: 1, search: "" })),
   ]);
-  const records = activity.available ? activity.data.daily : undefined;
+  const records = activity.available ? activity.data : undefined;
   const totals = records?.reduce((sum, row) => ({ comments: sum.comments + row.comments, replies: sum.replies + row.replies, threads: sum.threads + row.threads }), { comments: 0, replies: 0, threads: 0 });
   const data = new Map(records?.map((row) => [row.day, row.comments + row.replies + row.threads]));
   const peak = Math.max(1, ...data.values());
-  return <StudioShell active="/admin/analitica" title="Analítica" description="Consulta el catálogo, el tamaño de la audiencia y la participación registrada en el Journal.">
+  return <StudioShell active="/admin/analitica" title="Analítica" description="Indicadores operativos de cuentas, publicaciones y participación comunitaria.">
     <nav className="studio-tabs" aria-label="Periodo de actividad">{[7, 30, 90].map((range) =>
       <Link key={range} href={`/admin/analitica?days=${range}`} aria-current={range === days ? "page" : undefined}>{range} días</Link>)}</nav>
     <StudioMetrics items={[
-      { label: "Cuentas registradas", value: readers.available ? readers.data : undefined, caption: "Total · Clerk" },
-      { label: "Ediciones publicadas", value: published.available ? published.data.total : undefined, caption: "Total · Hygraph" },
-      { label: "Comentarios visibles", value: totals?.comments, caption: `Últimos ${days} días` },
-      { label: "Respuestas visibles", value: totals?.replies, caption: `Últimos ${days} días` },
-      { label: "Conversaciones visibles", value: totals?.threads, caption: `Últimos ${days} días` },
+      { label: "Cuentas registradas", value: readers.available ? readers.data : undefined, source: "Clerk", caption: "Total" },
+      { label: "Ediciones publicadas", value: published.available ? published.data.total : undefined, source: "Hygraph", caption: "Total" },
+      { label: "Comentarios visibles", value: totals?.comments, source: "PostgreSQL · Comunidad", caption: `Últimos ${days} días` },
+      { label: "Respuestas visibles", value: totals?.replies, source: "PostgreSQL · Comunidad", caption: `Últimos ${days} días` },
+      { label: "Conversaciones visibles", value: totals?.threads, source: "PostgreSQL · Comunidad", caption: `Últimos ${days} días` },
     ]} />
     <div className="studio-work-area">
-      <section className="studio-panel"><h2>Participación en la comunidad</h2>
+      <section className="studio-panel"><h2>Participación en la comunidad</h2><p className="studio-muted">PostgreSQL · Fecha de creación, hora de Bogotá</p>
         {!records ? <p>No se pudo consultar el registro de la comunidad.</p> : !records.length ? <p>No hubo actividad visible en este periodo.</p> :
           <div className="studio-table-wrap"><ol className="studio-chart" aria-label="Aportes visibles por día">
             {Array.from({ length: days }, (_, i) => {
@@ -50,7 +50,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
         <div><dt>Clerk</dt><dd>{readers.available ? "Consultado" : "No disponible"}</dd></div>
         <div><dt>Hygraph</dt><dd>{published.available ? "Consultado" : "No disponible"}</dd></div>
         <div><dt>Comunidad</dt><dd>{activity.available ? "Consultada" : "No disponible"}</dd></div>
-      </dl><p className="studio-muted">Lecturas, tráfico, países y dispositivos requieren una fuente de analítica del sitio.</p></aside>
+      </dl><h3>Audiencia del sitio</h3><p className="studio-muted">Medición pendiente de aprobación. Aquí se muestran cuentas registradas y actividad comunitaria.</p></aside>
     </div>
   </StudioShell>;
 }

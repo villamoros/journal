@@ -4,7 +4,7 @@ import { assertSameOrigin, readCommunityJson } from "@/modules/community/http";
 import { CommunityError } from "@/modules/community/repository";
 import { createReaderRepository } from "@/modules/reader/postgres";
 import { readerCommand } from "@/modules/reader/state";
-import { accountPrivacyAuthorized } from "@/modules/privacy/session";
+import { accountPrivacyAuthorized, functionalStorageAuthorized } from "@/modules/privacy/session";
 import { postgres } from "@/shared/db/postgres";
 
 export const runtime = "nodejs";
@@ -42,6 +42,7 @@ export async function POST(request: Request) {
     const userId = await requestUser(request);
     const command = readerCommand.safeParse(await readCommunityJson(request, 1_000_000));
     if (!command.success) return reply({ error: "invalid_input" }, 400);
+    if (command.data.action === "import" && !await functionalStorageAuthorized()) return reply({ error: "functional_storage_required" }, 403);
     return reply(await createReaderRepository(postgres()).update(userId, command.data));
   } catch (error) {
     return failure(error);

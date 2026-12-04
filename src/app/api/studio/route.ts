@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { unstable_rethrow } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { revalidateEditorialPublicPages } from "@/modules/editorial/revalidate";
+import { announceSeriesPublication } from "@/modules/editorial/series-notifications";
+import { cancelPublication } from "@/modules/studio/publication-schedule";
 import { after } from "next/server";
 
 import { assertSameOrigin, readCommunityJson } from "@/modules/community/http";
@@ -75,6 +78,7 @@ export async function POST(request: Request) {
         // Nested Hygraph updates cannot use a revision filter. Serialize Studio writes for the same edition.
         await client.query("SELECT pg_advisory_xact_lock(192334, hashtext($1))", [command.id]);
         if (command.action !== "unpublish") await assertStudioRevision(client, command.id, command.revision, operationId);
+        if (command.action === "publish" || command.action === "delete" || command.action === "unpublish") await cancelPublication(client, command.id);
         const revision = await repo.mutate(command);
         if (operationId) await finishImport(client, operationId, revision);
         if (command.action !== "publish" && command.action !== "unpublish" && command.action !== "delete") {
@@ -87,10 +91,10 @@ export async function POST(request: Request) {
       })
       : await repo.mutate(command);
     if (command.action === "publish" || command.action === "unpublish" || command.action === "delete") {
-      for (const locale of ["es", "en"]) {
-        for (const path of ["", "/articulos", "/series", "/disciplinas", "/rss.xml"]) revalidatePath(`/${locale}${path}`);
-      }
-      for (const path of ["/", "/admin/editorial", `/${command.locale}/articulos/${command.slug}`, "/sitemap.xml"]) revalidatePath(path);
+      revalidateEditorialPublicPages();
+      revalidatePath("/admin/editorial");
+      revalidatePath("/admin/calendario");
+      revalidatePath(`/${command.locale}/articulos/${command.slug}`);
       const expectedVisible = command.action === "publish";
       after(async () => {
         const checkStarted = performance.now();
@@ -99,6 +103,7 @@ export async function POST(request: Request) {
           const article = await queryPublishedDetail(command.locale, command.slug);
           const confirmed = expectedVisible ? article && isEditorialRevisionCurrent(article.updatedAt, revision) : !article;
           result = confirmed ? "confirmed" : "visibility_mismatch";
+          if (confirmed && expectedVisible) await announceSeriesPublication(command.id);
         } catch (error) {
           unstable_rethrow(error);
           result = error instanceof HygraphRequestError ? error.category : "unavailable";

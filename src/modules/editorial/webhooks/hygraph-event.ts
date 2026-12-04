@@ -22,6 +22,12 @@ const eventSchema = z
   })
   .passthrough();
 
+export function updatesPublicEditorial(metadata: HygraphEventMetadata["metadata"]) {
+  const operation = metadata.operation?.toUpperCase();
+  return operation === "PUBLISH" || operation === "UNPUBLISH" ||
+    (metadata.stage?.toUpperCase() === "PUBLISHED" && (operation === "UPDATE" || operation === "DELETE"));
+}
+
 export type HygraphEventMetadata = {
   idempotencyKey: string;
   eventType: string;

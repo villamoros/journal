@@ -1,14 +1,14 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { studioDay, studioMonth } from "./dates";
 
 vi.mock("server-only", () => ({}));
 const mocks = vi.hoisted(() => ({
-  requireOwner: vi.fn(), redirect: vi.fn((path: string) => { throw new Error(path); }),
+  auth: vi.fn(), redirect: vi.fn((path: string) => { throw new Error(path); }),
   revalidatePath: vi.fn(), createEditorialPlan: vi.fn(), removeEditorialPlan: vi.fn(), saveNewsletterDraft: vi.fn(),
 }));
-vi.mock("@/modules/identity/auth/owner", () => ({ requireOwner: mocks.requireOwner }));
+vi.mock("@clerk/nextjs/server", () => ({ auth: mocks.auth }));
 vi.mock("next/navigation", () => ({ redirect: mocks.redirect }));
-vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
+vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath, revalidateTag: vi.fn() }));
 vi.mock("./operations-store", () => ({
   createEditorialPlan: mocks.createEditorialPlan, removeEditorialPlan: mocks.removeEditorialPlan, saveNewsletterDraft: mocks.saveNewsletterDraft,
 }));
@@ -35,15 +35,16 @@ describe("Studio calendar", () => {
 });
 
 describe("Studio operations authorization", () => {
-  beforeAll(() => {
-    mocks.requireOwner.mockResolvedValue("owner");
+  beforeEach(() => {
+    vi.stubEnv("OWNER_CLERK_USER_ID", "owner");
+    mocks.auth.mockResolvedValue({ userId: "owner" });
   });
-  afterAll(() => vi.clearAllMocks());
+  afterEach(() => { vi.clearAllMocks(); vi.unstubAllEnvs(); });
 
-  it("checks owner access before sending a calendar or newsletter write to storage", async () => {
-    mocks.requireOwner.mockRejectedValueOnce(new Error("forbidden")).mockRejectedValueOnce(new Error("forbidden"));
-    await expect(saveCalendarPlan("", form({ id, title: "Plan editorial", day: "2026-11-28", language: "es" }))).rejects.toThrow("forbidden");
-    await expect(saveNewsletter("", form({ id, title: "Primera edición", revision: "0", subjectEs: "", subjectEn: "", bodyEs: "", bodyEn: "" }))).rejects.toThrow("forbidden");
+  it.each([[null, 401], ["reader", 403]])("blocks calendar and newsletter writes for session %s", async (userId, status) => {
+    mocks.auth.mockResolvedValue({ userId });
+    await expect(saveCalendarPlan("", form({ id, title: "Plan editorial", day: "2026-11-28", language: "es" }))).rejects.toMatchObject({ status });
+    await expect(saveNewsletter("", form({ id, title: "Primera edición", revision: "0", subjectEs: "", subjectEn: "", bodyEs: "", bodyEn: "" }))).rejects.toMatchObject({ status });
     expect(mocks.createEditorialPlan).not.toHaveBeenCalled();
     expect(mocks.saveNewsletterDraft).not.toHaveBeenCalled();
   });

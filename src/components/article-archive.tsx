@@ -1,24 +1,19 @@
-import Image from "next/image";
+import { EditorialImage } from "./editorial-image";
 import Link from "next/link";
 
-import { articleListQuerySchema, type ArticleListQuery, type ArticleLocale } from "@/modules/editorial/articles/article-contract";
+import { parseArchiveFilters, type ArchiveParams, type ArticleLocale } from "@/modules/editorial/articles/article-contract";
 import { loadEditorialArchive } from "@/modules/editorial/articles/article-service";
 import { articleArtwork } from "@/modules/editorial/articles/editorial-artwork";
 import { ArrowRight, Search } from "./icons";
+import { ArchiveSearchInput } from "./archive-search-input";
 
 const copy = {
   es: { search: "Buscar artículos", discipline: "Disciplina", series: "Serie", type: "Formato", time: "Tiempo de lectura", sort: "Orden", recent: "Más recientes", shortest: "Lectura más corta", short: "Hasta 10 min", long: "Más de 10 min", all: "Todos", clear: "Limpiar filtros", unavailable: "El archivo editorial no está disponible en este momento.", empty: "Todavía no hay artículos publicados en español.", noResults: "No encontramos artículos con estos filtros.", total: "Resultados", previous: "Anterior", next: "Siguiente", page: "Página", formats: ["Artículo", "Ensayo", "Guía", "Estudio de caso"] },
   en: { search: "Search articles", discipline: "Discipline", series: "Series", type: "Format", time: "Reading time", sort: "Sort", recent: "Most recent", shortest: "Shortest reads", short: "Up to 10 min", long: "Over 10 min", all: "All", clear: "Clear filters", unavailable: "The editorial archive is currently unavailable.", empty: "There are no published articles in English yet.", noResults: "No articles match these filters.", total: "Results", previous: "Previous", next: "Next", page: "Page", formats: ["Article", "Essay", "Guide", "Case study"] },
 };
 
-export type ArchiveParams = Record<string, string | string[] | undefined>;
-
 export async function ArticleArchive({ locale, params }: { locale: ArticleLocale; params: ArchiveParams }) {
-  const parsed = articleListQuerySchema.safeParse({
-    ...params, locale, limit: 12, discipline: params.discipline || params.disciplina || undefined,
-    series: params.series || undefined, type: params.type || undefined, time: params.time || undefined,
-  });
-  const input: ArticleListQuery = parsed.success ? parsed.data : { locale, page: 1, limit: 12, sort: "recent" };
+  const input = parseArchiveFilters(locale, params);
   const feed = await loadEditorialArchive(input);
   const labels = copy[locale];
   const path = `/${locale}/articulos`;
@@ -34,7 +29,7 @@ export async function ArticleArchive({ locale, params }: { locale: ArticleLocale
   return (
     <div>
       <form className="archive-controls editorial-controls" action={path}>
-        <label className="archive-search"><Search /><span className="sr-only">{labels.search}</span><input id="buscar" name="q" defaultValue={input.q} placeholder={labels.search} maxLength={100} /></label>
+        <label className="archive-search"><Search /><span className="sr-only">{labels.search}</span><ArchiveSearchInput value={input.q} label={labels.search} /></label>
         {input.discipline ? <input type="hidden" name="discipline" value={input.discipline} /> : null}
         {input.series ? <input type="hidden" name="series" value={input.series} /> : null}
         <label><span className="sr-only">{labels.type}</span><select name="type" defaultValue={input.type ?? ""}><option value="">{labels.type} · {labels.all}</option>{["article", "essay", "guide", "caseStudy"].map((type, index) => <option value={type} key={type}>{labels.formats[index]}</option>)}</select></label>
@@ -53,7 +48,7 @@ export async function ArticleArchive({ locale, params }: { locale: ArticleLocale
               const href = `${path}/${article.slug}`;
               const date = article.publishedAt ? new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "America/Bogota" }).format(new Date(article.publishedAt)) : null;
               return <article className="archive-article" key={article.editionId}>
-                <Link href={href} className="archive-article-image" aria-label={article.title}><Image src={articleArtwork(article).url} alt="" fill sizes="(max-width: 680px) 38vw, 13vw" unoptimized={Boolean(article.cover)} /></Link>
+                <Link href={href} className="archive-article-image" aria-label={article.title}><EditorialImage src={articleArtwork(article).url} alt="" fill sizes="(max-width: 680px) 38vw, 13vw" /></Link>
                 <div className="archive-article-copy">
                   {article.disciplines.length ? <small><span />{article.disciplines.map(({ name }) => name).join(" · ")}</small> : null}
                   <h3><Link href={href}>{article.title}</Link></h3>

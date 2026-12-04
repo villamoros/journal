@@ -2,6 +2,7 @@ import "server-only";
 
 import type { Pool } from "pg";
 import { transaction } from "@/shared/db/postgres";
+import { isDeletedAccount, lockAccount } from "@/modules/identity/account-state";
 import { DEFAULT_READER_STATE, stateSchema, updateReaderArticle, type ReaderCommand } from "./state";
 
 export function createReaderRepository(db: Pool) {
@@ -13,8 +14,8 @@ export function createReaderRepository(db: Pool) {
 
   function update(userId: string, command: ReaderCommand) {
     return transaction(db, async (client) => {
-      await client.query("SELECT pg_advisory_xact_lock(192333, hashtext($1))", [userId]);
-      if ((await client.query("SELECT 1 FROM profiles WHERE clerk_user_id = $1 AND deleted", [userId])).rowCount) {
+      await lockAccount(client, userId);
+      if (await isDeletedAccount(client, userId)) {
         throw new Error("reader_deleted");
       }
       const result = await client.query("SELECT state, revision FROM reader_state WHERE clerk_user_id = $1", [userId]);

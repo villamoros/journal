@@ -36,25 +36,32 @@ export async function studioReaderCount() {
 }
 
 const campaignResponse = z.object({
+  count: z.number().int().nonnegative().optional(),
   campaigns: z.array(z.object({
-    id: z.number(), name: z.string(), status: z.string(), subject: z.string().nullish(),
-    sentDate: z.string().nullish(),
+    id: z.number(), name: z.string(), status: z.string(),
     statistics: z.object({
-      globalStats: z.object({ delivered: z.number().optional(), uniqueViews: z.number().optional(), uniqueClicks: z.number().optional() }).nullish(),
+      globalStats: z.object({ delivered: z.number().int().nonnegative().nullish() }).nullish(),
     }).nullish(),
-  })).default([]),
+  })).optional(),
 });
 
 export async function studioCampaigns() {
   const key = process.env.BREVO_API_KEY?.trim();
-  if (!key) return null;
+  if (!key) return { status: "unconfigured" } as const;
   const url = new URL("https://api.brevo.com/v3/emailCampaigns");
-  url.search = new URLSearchParams({ limit: "10", excludeHtmlContent: "true", statistics: "globalStats" }).toString();
+  url.search = new URLSearchParams({ limit: "10", sort: "desc", excludeHtmlContent: "true", statistics: "globalStats" }).toString();
   const response = await fetch(url, { headers: { "api-key": key }, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(6000) });
+  if (response.status === 401 || response.status === 403) return { status: "denied" } as const;
   if (!response.ok) throw new Error("brevo_unavailable");
-  return campaignResponse.parse(await response.json()).campaigns;
+  const result = campaignResponse.parse(await response.json());
+  if (!result.campaigns && result.count !== 0) throw new Error("brevo_incomplete_response");
+  return { status: "ready", campaigns: result.campaigns ?? [] } as const;
 }
 
-export async function studioActivity(since: number) {
-  return communityRepository().activity(since);
+export async function studioActivity(since: number, until: number) {
+  return communityRepository().activity(since, until);
+}
+
+export async function studioPendingReports() {
+  return communityRepository().pendingReports();
 }

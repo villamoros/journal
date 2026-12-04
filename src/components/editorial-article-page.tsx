@@ -1,13 +1,14 @@
 import type { Metadata } from "next";
-import Image from "next/image";
+import { EditorialImage } from "./editorial-image";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 
 import type { ArticleDetail, ArticleLocale, ArticleSummary, EditorialBlock } from "@/modules/editorial/articles/article-contract";
-import { loadEditorialDetail, loadEditorialFeed } from "@/modules/editorial/articles/article-service";
-import { journalSiteUrl } from "@/shared/config/site-url";
+import { loadEditorialDetail, loadEditorialFeed, loadHistoricalArticleSlug, publishedTranslation } from "@/modules/editorial/articles/article-service";
+import { articlePath, articleSeo } from "@/modules/editorial/articles/editorial-seo";
+import { loadEditorialSeries, seriesPath } from "@/modules/editorial/articles/editorial-series";
 import { ArticleHeroActions } from "./article-actions";
-import { CommunityDiscussions } from "./community-discussions";
+import { ArticleDiscussion } from "./article-discussion";
 import { EditorialRichText } from "./editorial-rich-text";
 import { EditorialMediaBlock } from "./editorial-media-block";
 import { articleArtwork } from "@/modules/editorial/articles/editorial-artwork";
@@ -17,31 +18,18 @@ import { ReadingControls, ReadingTime } from "./reader-article-controls";
 
 export type EditorialArticleProps = { params: Promise<{ slug: string }> };
 
-function articlePath(locale: ArticleLocale, slug: string) {
-  return `/${locale}/articulos/${slug}`;
+async function redirectOrNotFound(locale: ArticleLocale, slug: string): Promise<never> {
+  const current = await loadHistoricalArticleSlug(locale, slug);
+  if (current) permanentRedirect(articlePath(locale, current));
+  notFound();
 }
 
 export async function editorialMetadata(locale: ArticleLocale, slug: string): Promise<Metadata> {
   const detail = await loadEditorialDetail(locale, slug);
-  if (detail.status === "missing") notFound();
+  if (detail.status === "missing") return redirectOrNotFound(locale, slug);
   if (detail.status === "unavailable") return { robots: { index: false } };
 
-  const { article } = detail;
-  const other = locale === "es" ? "en" : "es";
-  const origin = journalSiteUrl();
-  return {
-    title: `${article.seoTitle || article.title} — Villamoros Journal`,
-    description: article.seoDescription || article.excerpt || article.dek || undefined,
-    robots: article.noIndex ? { index: false } : undefined,
-    metadataBase: origin,
-    alternates: origin ? {
-      canonical: articlePath(locale, article.slug),
-      languages: article.translationSlug ? {
-        [locale]: articlePath(locale, article.slug),
-        [other]: articlePath(other, article.translationSlug),
-      } : undefined,
-    } : undefined,
-  };
+  return articleSeo(locale, detail.article, await publishedTranslation(locale, slug)).metadata;
 }
 
 function ArticleBlock({ block, anchor, english }: { block: EditorialBlock; anchor: string; english: boolean }) {
@@ -75,26 +63,35 @@ function articleAnchors(blocks: EditorialBlock[]) {
 export async function EditorialArticlePage({ locale, slug }: { locale: ArticleLocale; slug: string }) {
   const es = locale === "es";
   const detail = await loadEditorialDetail(locale, slug);
-  if (detail.status === "missing") notFound();
+  if (detail.status === "missing") return redirectOrNotFound(locale, slug);
   if (detail.status === "unavailable") return <>
     <HomeHeader />
-    <main className="page-shell archive-empty" lang={locale}>
+    <main id="journal-main" tabIndex={-1} className="page-shell archive-empty" lang={locale}>
       <h1>{es ? "El artículo no está disponible en este momento" : "The article is currently unavailable"}</h1>
       <Link href={`/${locale}/articulos`}>{es ? "Volver al archivo" : "Back to the archive"}</Link>
     </main>
   </>;
 
   const { article } = detail;
-  const feed = await loadEditorialFeed(locale, 4);
+  const [feed, translation, series] = await Promise.all([
+    loadEditorialFeed(locale, 4), publishedTranslation(locale, slug),
+    article.series ? loadEditorialSeries(locale, article.series.slug) : null,
+  ]);
   const related = feed.status === "ready" ? feed.data.items.filter((item) => item.editionId !== article.editionId).slice(0, 3) : [];
-  return <EditorialArticle locale={locale} article={article} related={related} />;
+  const order = series?.status === "ready" ? series.data.readingOrder : [];
+  const index = order.findIndex((item) => item.slug === article.slug);
+  return <EditorialArticle locale={locale} article={{ ...article, translationSlug: translation ?? null }} related={related}
+    seriesHref={series?.status === "ready" ? seriesPath(locale, series.data.slug) : undefined}
+    nextInSeries={index < 0 ? undefined : order[index + 1]} />;
 }
 
-export function EditorialArticle({ locale, article, related = [], preview = false }: {
+export function EditorialArticle({ locale, article, related = [], preview = false, seriesHref, nextInSeries }: {
   locale: ArticleLocale;
   article: ArticleDetail;
   related?: ArticleSummary[];
   preview?: boolean;
+  seriesHref?: string;
+  nextInSeries?: { slug: string; title: string };
 }) {
   const es = locale === "es";
   const other = es ? "en" : "es";
@@ -105,13 +102,15 @@ export function EditorialArticle({ locale, article, related = [], preview = fals
   const toc = article.bodyBlocks.flatMap((block, index) => block.__typename === "TextSection" && block.heading
     ? [{ heading: block.heading, anchor: anchors[index] }] : []);
   const date = article.publishedAt && new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "America/Bogota" }).format(new Date(article.publishedAt));
+  const jsonLd = preview ? undefined : articleSeo(locale, article).jsonLd;
 
   return <>
+    {jsonLd && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />}
     <HomeHeader articleAlternate={alternate} />
-    <main className="article-page" lang={locale}>
+    <main id="journal-main" tabIndex={-1} className="article-page" lang={locale}>
       {preview ? <p className="content-source page-shell" role="status">{es ? "Vista previa del borrador" : "Draft preview"}</p> : null}
       <header className="article-hero">
-        <Image src={cover.url} alt={cover.alt} fill sizes="100vw" unoptimized={Boolean(article.cover)} />
+        <EditorialImage src={cover.url} alt={cover.alt} fill sizes="100vw" loading="eager" fetchPriority="high" />
         <div className="article-hero-overlay" />
         <div className="article-hero-content page-shell">
           {article.disciplines.length ? <div className="article-kicker"><span />{article.disciplines.map(({ name }) => name).join(" · ")}</div> : null}
@@ -149,10 +148,22 @@ export function EditorialArticle({ locale, article, related = [], preview = fals
           })}
           {preview ? null : <ReadingControls article={readerArticle} trackable={article.bodyBlocks.length > 0} />}
           {!alternate && !preview ? <p className="editorial-translation-note">{es ? "Este artículo aún no está disponible en inglés." : "This article is not yet available in Spanish."}</p> : null}
-          {preview ? null : <CommunityDiscussions locale={locale} source={{ view: "article", slug: article.slug }} />}
+          {preview ? null : <ArticleDiscussion locale={locale} slug={article.slug} />}
         </article>
         <aside className="article-sidebar">
-          {article.series ? <section className="series-card"><h2 className="sidebar-title"><Layers />{article.series.name}</h2><Link className="series-link" href={`/${locale}/articulos?series=${article.series.slug}`}>{es ? "Ver artículos de la serie" : "View series articles"} <ArrowRight /></Link></section> : null}
+          {article.series ? <section className="series-card">
+            <h2 className="sidebar-title"><Layers />{article.series.name}</h2>
+            {nextInSeries && <p><Link href={articlePath(locale, nextInSeries.slug)}>
+              {es ? "Siguiente lectura" : "Next reading"} <strong>{nextInSeries.title}</strong>
+            </Link></p>}
+            <Link className="series-link" href={seriesHref ?? `/${locale}/articulos?series=${article.series.slug}`}>
+              {seriesHref ? es ? "Volver a la serie" : "Back to the series" : es ? "Ver artículos de la serie" : "View series articles"} <ArrowRight />
+            </Link>
+          </section> : null}
+          {!preview && !alternate && <p className="series-reading-note">
+            {es ? "Este artículo aún no tiene versión en inglés." : "This article has no Spanish edition yet."}{" "}
+            <Link href={`/${other}/articulos`} hrefLang={other}>{es ? "Ver el archivo en inglés" : "Browse the Spanish archive"}</Link>
+          </p>}
           {article.disciplines.length ? <section className="related-disciplines"><h2>{es ? "Disciplinas" : "Disciplines"}</h2><div>{article.disciplines.map(({ slug, name }) => <Link key={slug} href={`/${locale}/articulos?discipline=${slug}`}>{name}</Link>)}</div></section> : null}
           {related.length ? <section className="recommended-articles"><h2>{es ? "Más artículos" : "More articles"}</h2>{related.map((item) => <Link key={item.editionId} href={articlePath(locale, item.slug)}>{item.title}</Link>)}</section> : null}
         </aside>

@@ -4,6 +4,7 @@ import { unstable_rethrow } from "next/navigation";
 import { readServerEnv } from "@/shared/config/env";
 import { HygraphRequestError, hygraphFailure } from "./hygraph-error";
 export { HygraphRequestError } from "./hygraph-error";
+export const publicHygraphCacheTag = "hygraph-public";
 
 type GraphqlEnvelope<T> = {
   data?: T;
@@ -39,7 +40,8 @@ export async function executeHygraphQuery<T>(
       method: "POST",
       headers,
       body: JSON.stringify({ query, variables }),
-      ...(options?.revalidate && !options.preview && !options.studio ? { next: { revalidate: options.revalidate } } : { cache: "no-store" }),
+      ...(options?.revalidate && !options.preview && !options.studio
+        ? { next: { revalidate: options.revalidate, tags: [publicHygraphCacheTag] } } : { cache: "no-store" }),
       signal: AbortSignal.timeout(options?.studio && /^\s*mutation\b/.test(query) ? 20_000 : 8_000),
     });
   } catch (error) {

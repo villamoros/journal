@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { transaction } from "@/shared/db/postgres";
+import { isDeletedAccount, lockAccount } from "@/modules/identity/account-state";
+import { notifyReply } from "@/modules/reader/notifications";
 
 import { editWindowMs, CommunityError, type CommunityCommand, type CommunityEntry, type CommunityLocale, type CommunityQuery, type ModerationItem } from "./contracts";
 export { CommunityError } from "./contracts";
@@ -59,14 +61,16 @@ export function createCommunityRepository(db: Pool) {
     }
     if (query.view === "thread") {
       const root = await visibleEntry(query.id);
-      if (root.kind === "reply" || root.kind === "comment") throw new CommunityError(404, "thread_missing");
+      if (root.kind === "reply") throw new CommunityError(404, "thread_missing");
       const rows = (await db.query("SELECT * FROM community_entries WHERE parent_id = $1 AND status = 'visible' ORDER BY created_at, id LIMIT $2 OFFSET $3", [root.id, pageSize + 1, offset])).rows as Row[];
       return { thread: project(root, viewerId), entries: rows.slice(0, pageSize).map((row) => project(row, viewerId)), hasNext: rows.length > pageSize };
     }
     if (query.view === "mine" && !viewerId) throw new CommunityError(401, "sign_in_required");
     const rows = query.view === "mine"
       ? (await db.query("SELECT * FROM community_entries WHERE kind = 'comment' AND author_id = $1 AND status = 'visible' ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3", [viewerId, pageSize + 1, offset])).rows
-      : (await db.query("SELECT * FROM community_entries WHERE kind = 'comment' AND article_id = $1 AND status = 'visible' ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3", [articleId ?? "", pageSize + 1, offset])).rows;
+      : (await db.query(`SELECT entry.*, (SELECT count(*)::int FROM community_entries WHERE parent_id = entry.id AND status = 'visible') AS reply_count
+        FROM community_entries AS entry WHERE entry.kind = 'comment' AND entry.article_id = $1 AND entry.status = 'visible'
+        ORDER BY entry.created_at DESC, entry.id DESC LIMIT $2 OFFSET $3`, [articleId ?? "", pageSize + 1, offset])).rows;
     return { entries: (rows as Row[]).slice(0, pageSize).map((row) => project(row, viewerId)), hasNext: rows.length > pageSize };
   }
 
@@ -87,7 +91,7 @@ export function createCommunityRepository(db: Pool) {
 
   async function insert(client: PoolClient, actor: Actor, input: Extract<CommunityCommand, { action: "publish" | "reply" | "comment" }>, now: number, editorial?: EditorialTarget) {
     const root = input.action === "reply" ? await visibleEntry(input.threadId, client) : null;
-    if (root && (root.kind === "reply" || root.kind === "comment")) throw new CommunityError(404, "thread_missing");
+    if (root?.kind === "reply") throw new CommunityError(404, "thread_missing");
     if (input.action === "comment" && !editorial) throw new CommunityError(404, "article_missing");
     const duplicate = `
       SELECT id FROM community_entries
@@ -107,13 +111,17 @@ export function createCommunityRepository(db: Pool) {
     `, [id, kind, language, title, input.body, actor.id, actor.name,
       JSON.stringify(input.action === "publish" ? input.tags : []), now, root?.id ?? null, editorial?.id ?? null,
       input.action === "comment" ? input.slug : null]);
+    if (root && root.author_id !== actor.id) {
+      await notifyReply(client, root.author_id, id, root.title ?? "", `/${root.locale}/comunidad/${root.id}`);
+    }
     return id;
   }
 
   async function mutate(actor: Actor, input: CommunityCommand, editorial?: EditorialTarget, now = Date.now()): Promise<string> {
     if (input.action === "moderate" && !actor.owner) throw new CommunityError(403, "owner_required");
     return transaction(db, async (client) => {
-      await client.query("SELECT pg_advisory_xact_lock(192332, hashtext($1))", [actor.id]);
+      await lockAccount(client, actor.id);
+      if (await isDeletedAccount(client, actor.id)) throw new CommunityError(403, "account_deleted");
       await client.query("DELETE FROM community_rate WHERE created_at <= $1", [now - 60_000]);
       const attempts = await client.query("SELECT count(*)::int AS total FROM community_rate WHERE actor_id = $1", [actor.id]);
       if (attempts.rows[0].total >= 12) throw new CommunityError(429, "rate_limited");
@@ -161,20 +169,27 @@ export function createCommunityRepository(db: Pool) {
     return entry.id;
   }
 
-  async function activity(since: number) {
-    const daily = (await db.query(`
+  async function activity(since: number, until: number) {
+    return (await db.query(`
       SELECT to_char(to_timestamp(entry.created_at / 1000.0) AT TIME ZONE 'America/Bogota', 'YYYY-MM-DD') AS day,
         count(*) FILTER (WHERE entry.kind = 'comment')::int AS comments, count(*) FILTER (WHERE entry.kind = 'reply')::int AS replies,
         count(*) FILTER (WHERE entry.kind IN ('conversation','question','idea','resource'))::int AS threads
       FROM community_entries AS entry
       LEFT JOIN community_entries AS parent ON entry.parent_id = parent.id
-      WHERE entry.created_at >= $1 AND entry.status = 'visible'
+      WHERE entry.created_at >= $1 AND entry.created_at < $2 AND entry.status = 'visible'
         AND (entry.parent_id IS NULL OR parent.status = 'visible')
       GROUP BY day ORDER BY day
-    `, [since])).rows as { day: string; comments: number; replies: number; threads: number }[];
-    const { pending } = (await db.query("SELECT COUNT(*)::int AS pending FROM community_reports WHERE resolved_at IS NULL")).rows[0] as { pending: number };
-    return { daily, pending };
+    `, [since, until])).rows as { day: string; comments: number; replies: number; threads: number }[];
   }
 
-  return { list, moderationQueue, mutate, activity };
+  async function pendingReports() {
+    const { rows } = await db.query<{ total: number }>(`
+      SELECT count(*)::int AS total FROM community_reports AS report
+      JOIN community_entries AS entry ON entry.id = report.entry_id
+      WHERE report.resolved_at IS NULL AND entry.status <> 'deleted'
+    `);
+    return rows[0].total;
+  }
+
+  return { list, moderationQueue, mutate, activity, pendingReports };
 }

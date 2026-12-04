@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { ZodError } from "zod";
 
-import { parseHygraphEvent } from "@/modules/editorial/webhooks/hygraph-event";
+import { parseHygraphEvent, updatesPublicEditorial } from "@/modules/editorial/webhooks/hygraph-event";
+import { revalidateEditorialPublicPages } from "@/modules/editorial/revalidate";
+import { announceSeriesPublication } from "@/modules/editorial/series-notifications";
 import { readServerEnv } from "@/shared/config/env";
 import { logger } from "@/shared/observability/logger";
 import { verifyHygraphWebhookSignature } from "@/shared/security/hygraph-webhook";
@@ -35,6 +37,10 @@ export async function POST(request: Request): Promise<Response> {
       INSERT INTO webhook_events (provider, idempotency_key, event_type, metadata)
       VALUES ('hygraph', $1, $2, $3) ON CONFLICT DO NOTHING
     `, [event.idempotencyKey, event.eventType, JSON.stringify(event.metadata)]);
+    if (updatesPublicEditorial(event.metadata)) revalidateEditorialPublicPages();
+    if (event.metadata.operation?.toUpperCase() === "PUBLISH" && event.metadata.modelApiId === "ArticleEdition" && event.metadata.hygraphId) {
+      await announceSeriesPublication(event.metadata.hygraphId);
+    }
     if (!result.rowCount) {
       logger.info({ requestId, operation: "hygraph.webhook", duplicate: true });
       return Response.json({ accepted: true, duplicate: true, requestId }, { status: 200 });

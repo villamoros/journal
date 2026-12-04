@@ -2,10 +2,12 @@
 
 import { useClerk } from "@clerk/nextjs";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useState } from "react";
 
 import { readerArticleHref, readerRoutes, type ReaderEntry, type ReaderSection } from "@/modules/reader/state";
 import { useReaderState } from "@/modules/reader/use-reader-state";
+import { accountAuthorizationHref } from "@/modules/privacy/contracts";
 import { accountLabels } from "./account-sidebar";
 import { CommunityDiscussions } from "./community-discussions";
 import { Bookmark, CheckSquare, Play } from "./icons";
@@ -15,7 +17,7 @@ const labels = {
   es: {
     device: "Tus datos de lectura se guardan en tu cuenta.",
     loading: "Cargando tu espacio…", storageError: "No se pudieron cargar tus datos de lectura.",
-    saveError: "No se pudieron guardar los cambios en tu cuenta.", signIn: "Iniciar sesión",
+    saveError: "No se pudieron guardar los cambios en tu cuenta.", signIn: "Iniciar sesión", retry: "Reintentar", authorize: "Renovar la autorización de tu cuenta",
     saved: "Guardados", ongoing: "En curso", finished: "Terminados", remove: "Quitar de guardados",
     read: "Leer", resume: "Continuar leyendo", explore: "Explorar artículos",
     emptyLibrary: "Aún no has guardado artículos.", emptyProgress: "Aún no tienes lecturas registradas.",
@@ -26,7 +28,7 @@ const labels = {
   en: {
     device: "Your reading data is saved to your account.",
     loading: "Loading your space…", storageError: "Could not load your reading data.",
-    saveError: "Changes could not be saved to your account.", signIn: "Sign in",
+    saveError: "Changes could not be saved to your account.", signIn: "Sign in", retry: "Try again", authorize: "Renew your account authorization",
     saved: "Saved", ongoing: "In progress", finished: "Completed", remove: "Remove from saved",
     read: "Read", resume: "Continue reading", explore: "Explore articles",
     emptyLibrary: "You have no saved articles yet.", emptyProgress: "You have no reading activity yet.",
@@ -72,7 +74,8 @@ function Preferences({ locale }: { locale: Locale }) {
 
 export function ReaderDashboard({ locale, section }: { locale: Locale; section: ReaderSection }) {
   const copy = labels[locale];
-  const { state, available, isLoaded, userId, update } = useReaderState();
+  const { state, available, isLoaded, userId, update, retry, authorizationRequired } = useReaderState();
+  const pathname = usePathname();
   const [writeError, setWriteError] = useState(false);
   const saved = state.entries.filter((entry) => entry.savedAt !== undefined).sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
   const progress = state.entries.filter((entry) => entry.progress > 0).sort((a, b) => b.updatedAt - a.updatedAt);
@@ -94,9 +97,11 @@ export function ReaderDashboard({ locale, section }: { locale: Locale; section: 
       <h1>{accountLabels[locale][section]}</h1>
       {section !== "comments" ? <p>{copy.device}</p> : null}
     </header>
-    {section === "comments" && userId ? (
+    {authorizationRequired ? <Link className="button secondary" href={accountAuthorizationHref(pathname)}>{copy.authorize}</Link> : section === "comments" && userId ? (
       <CommunityDiscussions locale={locale} source={{ view: "mine" }} />
-    ) : !isLoaded ? <p role="status">{copy.loading}</p> : !userId ? <Link href="/sign-in">{copy.signIn}</Link> : !available ? <p role="alert" className="archive-empty">{copy.storageError}</p> : section === "preferences" ? (
+    ) : !isLoaded ? <p role="status">{copy.loading}</p> : !userId ? <Link href="/sign-in">{copy.signIn}</Link> : !available ? <div className="archive-empty">
+      <p role="alert">{copy.storageError}</p><button type="button" className="button secondary" onClick={retry}>{copy.retry}</button>
+    </div> : section === "preferences" ? (
       <Preferences locale={locale} key={userId} />
     ) : <>
       <section className="library-stats reader-stats" aria-label={accountLabels[locale][section]}>

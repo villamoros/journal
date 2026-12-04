@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
-import { legalPaths, LEGAL_VERSION, type CookieDecision } from "@/modules/privacy/contracts";
+import { legalPaths, LEGAL_VERSION, THEME_STORAGE_KEY, type CookieDecision } from "@/modules/privacy/contracts";
 
 const FunctionalStorage = createContext<boolean | undefined>(undefined);
 export const useFunctionalStorage = () => useContext(FunctionalStorage);
@@ -13,7 +13,7 @@ const copy = {
   en: { title: "Your cookie preferences", text: "Essential storage supports sessions, security and your choice. With your permission, we remember your theme in this browser. The Journal does not enable optional analytics or advertising.", policy: "Cookie policy", accept: "Accept functional", reject: "Essential only", adjust: "Cookie preferences", cancel: "Close", error: "We could not record your choice. You can keep browsing with optional storage disabled.", pending: "Saving…" },
 };
 
-export function PrivacyProvider({ children }: { children: React.ReactNode }) {
+export function PrivacyProvider({ children, initialFunctionalStorage }: { children: React.ReactNode; initialFunctionalStorage: boolean }) {
   const path = usePathname();
   const locale = path === "/en" || path.startsWith("/en/") ? "en" : "es";
   const labels = copy[locale];
@@ -22,9 +22,11 @@ export function PrivacyProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [pausedStorage, setPausedStorage] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const posting = useRef(false);
+  const visible = !studio && (settings || decision === null);
 
   useEffect(() => {
     if (studio) return;
@@ -44,6 +46,36 @@ export function PrivacyProvider({ children }: { children: React.ReactNode }) {
     return () => controller.abort();
   }, [studio]);
 
+  useEffect(() => {
+    if (settings) panel.current?.focus();
+  }, [settings]);
+
+  useEffect(() => {
+    const banner = panel.current;
+    if (!visible || !banner) return;
+    const root = document.documentElement;
+    const fixed = () => getComputedStyle(banner).position === "fixed";
+    const fit = () => root.style.setProperty("--cookie-clearance", fixed() ? `${Math.ceil(banner.getBoundingClientRect().height + 26)}px` : "0px");
+    const showFocus = (event: FocusEvent) => {
+      const target = event.target;
+      if (!fixed() || !(target instanceof HTMLElement) || banner.contains(target)) return;
+      const frame = target.getBoundingClientRect();
+      const top = banner.getBoundingClientRect().top;
+      if (frame.bottom > top && frame.top < window.innerHeight) window.scrollBy({ top: frame.bottom - top + 12, behavior: "instant" });
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(banner);
+    window.addEventListener("resize", fit);
+    document.addEventListener("focusin", showFocus);
+    fit();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", fit);
+      document.removeEventListener("focusin", showFocus);
+      root.style.removeProperty("--cookie-clearance");
+    };
+  }, [visible]);
+
   function closeSettings() {
     setSettings(false);
     trigger.current?.focus();
@@ -54,14 +86,20 @@ export function PrivacyProvider({ children }: { children: React.ReactNode }) {
     posting.current = true;
     setSaving(true);
     setFailed(false);
+    if (next === "essential") {
+      setPausedStorage(true);
+      try { window.localStorage.removeItem(THEME_STORAGE_KEY); } catch { /* Storage can be disabled. */ }
+    }
     try {
       const response = await fetch("/api/privacy", {
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ scope: "cookies", decision: next, surface: settings ? "preferences" : "banner", locale, version: LEGAL_VERSION }),
       });
       if (!response.ok) throw new Error("privacy_unavailable");
+      setPausedStorage(false);
       setDecision(next);
       if (settings) closeSettings();
+      else if (panel.current?.contains(document.activeElement)) document.getElementById("journal-main")?.focus({ preventScroll: true });
     } catch {
       setFailed(true);
     } finally {
@@ -70,8 +108,8 @@ export function PrivacyProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
-  const visible = !studio && (settings || decision === null);
-  return <FunctionalStorage.Provider value={decision === undefined ? undefined : decision === "functional"}>
+  const functional = pausedStorage ? false : decision === undefined ? studio ? initialFunctionalStorage : undefined : decision === "functional";
+  return <FunctionalStorage.Provider value={functional}>
     {children}
     {!studio && <footer className="journal-footer" lang={locale}>
       <div className="page-shell journal-footer-inner">
@@ -85,7 +123,7 @@ export function PrivacyProvider({ children }: { children: React.ReactNode }) {
           <Link href={legalPaths[locale].privacy}>{locale === "es" ? "Protección de datos" : "Privacy policy"}</Link>
           <Link href={legalPaths[locale].cookies}>{labels.policy}</Link>
           <button ref={trigger} type="button" aria-expanded={visible} aria-controls={visible ? "journal-cookie-panel" : undefined}
-            onClick={() => { setSettings(true); requestAnimationFrame(() => panel.current?.focus()); }}>{labels.adjust}</button>
+            onClick={() => { if (settings) panel.current?.focus(); else setSettings(true); }}>{labels.adjust}</button>
         </nav>
         <div className="journal-footer-bottom"><span>© {new Date().getFullYear()} Villamoros Journal</span><a href="mailto:legal@villamoros.tech">legal@villamoros.tech</a></div>
       </div>

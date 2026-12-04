@@ -23,18 +23,20 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const body = language === "en" ? draft?.bodyEn : draft?.bodyEs;
   const subject = language === "en" ? draft?.subjectEn : draft?.subjectEs;
   return <StudioShell active="/admin/newsletter" title="Newsletter" description="Prepara ediciones en español e inglés y consulta tus campañas en Brevo."
-    action={<Link className="button primary" href="/admin/newsletter#campana">＋ Nueva campaña</Link>}>
+    action={drafts.available ? <Link className="button primary" href="/admin/newsletter#campana">＋ Nuevo borrador</Link> : undefined}>
     <div className="studio-newsletter">
       <aside className="studio-panel">
-        <h2>Borradores de Studio</h2>
+        <h2>Borradores de Studio</h2><p className="studio-muted">Guardados en PostgreSQL.</p>
         {!drafts.available ? <p>El almacenamiento editorial no está disponible.</p> : drafts.data.recent.length ? <ul className="studio-list">
           {drafts.data.recent.map((item) => <li key={item.id}><Link href={`/admin/newsletter?id=${item.id}`} aria-current={id === item.id ? "page" : undefined}>{item.title}</Link></li>)}
         </ul> : <p>Aún no hay borradores.</p>}
-        <h2>Campañas recientes en Brevo</h2>
-        {!remote.available ? <p>Brevo no respondió a la consulta de campañas.</p> : !remote.data ? <p>Configura la credencial de Brevo para consultar campañas.</p> :
-          !remote.data.length ? <p>Aún no hay campañas en Brevo.</p> : <ul className="studio-list">
-            {remote.data.map((campaign) => <li key={campaign.id}><div><strong>{campaign.name}</strong><small>{campaign.status === "sent" ? "Enviada" : campaign.status}</small>
-              {campaign.statistics?.globalStats?.delivered !== undefined && <small>{campaign.statistics.globalStats.delivered} entregas</small>}</div></li>)}
+        <h2>Campañas recientes en Brevo</h2><p className="studio-muted">Hasta 10 campañas. Brevo informa el estado y las entregas.</p>
+        {!remote.available ? <p role="status">No se pudo consultar el historial de Brevo.</p> :
+          remote.data.status === "unconfigured" ? <p>Configura la credencial de Brevo para consultar campañas.</p> :
+          remote.data.status === "denied" ? <p role="status">Brevo rechazó el acceso. Comprueba la credencial y el acceso desde este entorno.</p> :
+          !remote.data.campaigns.length ? <p>Aún no hay campañas en Brevo.</p> : <ul className="studio-list">
+            {remote.data.campaigns.map((campaign) => <li key={campaign.id}><div><strong>{campaign.name}</strong><small>{campaign.status === "sent" ? "Enviada" : campaign.status}</small>
+              {campaign.statistics?.globalStats?.delivered != null && <small>{campaign.statistics.globalStats.delivered} entregas</small>}</div></li>)}
           </ul>}
       </aside>
       <section className="studio-panel studio-campaign-preview">
@@ -46,7 +48,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
           <p>{body || (language === "en" ? "The saved edition will appear here." : "El contenido guardado de la edición aparecerá aquí.")}</p></div>
       </section>
       <section className="studio-panel" id="campana">
-        <h2>{id ? "Detalles de la campaña" : "Nueva campaña"}</h2>
+        <h2>{id ? "Editar borrador" : "Nuevo borrador"}</h2>
         {params.saved === "1" && draft && <p role="status">Borrador guardado.</p>}
         {drafts.available && (!id || draft) ? <StudioOperationForm key={draft?.id ? `${draft.id}:${draft.revision}` : "new"} action={saveNewsletter} label="Guardar borrador">
           <input type="hidden" name="id" value={draft?.id ?? randomUUID()} /><input type="hidden" name="revision" value={draft?.revision ?? 0} />

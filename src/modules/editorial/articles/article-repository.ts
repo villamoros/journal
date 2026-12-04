@@ -195,10 +195,12 @@ export async function listPublishedArticles(
   input: ArticleListQuery,
   execute: GraphqlExecutor,
   schema?: EditorialSchema,
+  editionId?: string,
 ): Promise<ArticleListResult> {
   const language = schema ? schema.languages.find((value) => value.toLowerCase() === input.locale) : input.locale.toUpperCase();
   if (!language) return { items: [], pagination: { page: input.page, limit: input.limit, total: 0, totalPages: 0 } };
   const where: Record<string, unknown> = { language };
+  if (editionId) where.editionId = editionId;
   if (input.discipline) {
     where[schema && !schema.fields.has("disciplines") ? "discipline" : "disciplines_some"] = { slug: input.discipline };
   }
@@ -272,6 +274,9 @@ const detailSchema = articleSummarySchema.extend({
   bodyBlocks: z.array(blockSchema).default([]),
   resources: z.array(z.object({ id: z.string(), label: z.string(), asset: asset.transform((value) => value ?? null) })).default([]),
   group: z.object({ editions: z.array(z.object({ slug: articleSummarySchema.shape.slug, language: z.string() })) }).nullish(),
+  chapter: z.object({ seriesPart: z.object({
+    seriesVolume: z.object({ serie: taxonomySchema.nullish() }).nullish(),
+  }).nullish() }).nullish(),
 });
 
 export async function getEditorialArticleDetail(locale: ArticleLocale, slug: string, execute: GraphqlExecutor, schema: EditorialSchema, stage: "PUBLISHED" | "DRAFT" = "PUBLISHED"): Promise<ArticleDetail | null> {
@@ -293,14 +298,16 @@ export async function getEditorialArticleDetail(locale: ArticleLocale, slug: str
         ... on TableBlock { id caption accessibleSummary data }
       }
       ${has("resources") ? "resources { id label asset { url } }" : ""}
+      ${has("seriesChapter") ? "chapter: seriesChapter { seriesPart { seriesVolume { serie { seriesId slug name } } } }" : ""}
       ${stage === "PUBLISHED" && has("group") && schema.groupEditions && otherLanguage ? `group { editions(first: 1, where: { language: ${otherLanguage} }) { slug language } }` : ""}
     }
   }`, { routeKey: `${locale}/${slug}` });
   const { articleEdition: raw } = z.object({ articleEdition: detailSchema.nullable() }).parse(result);
-  if (!raw || raw.language.toLowerCase() !== locale) return null;
+  if (!raw || raw.language.toLowerCase() !== locale || raw.slug !== slug) return null;
   const translation = raw.group?.editions.find((edition) => edition.language === otherLanguage);
+  const series = raw.series ?? raw.chapter?.seriesPart?.seriesVolume?.serie;
   return {
-    ...mapSummary(raw), dek: raw.dek, summary: raw.summary, author: raw.author,
+    ...mapSummary({ ...raw, series }), dek: raw.dek, summary: raw.summary, author: raw.author,
     bodyBlocks: raw.bodyBlocks, resources: raw.resources, translationSlug: translation?.slug ?? null,
     seoTitle: raw.seoTitle, seoDescription: raw.seoDescription,
   };

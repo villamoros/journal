@@ -57,6 +57,8 @@ La guía PNG muestra Cinzel/Inter y negro–marfil. El encargo da prioridad al C
 
 ## Handoff operativo
 
+Esta sección conserva la fotografía inicial del proyecto. Para operar la implementación actual, consulta el [README del repositorio](../../README.md) y el [handoff vigente de Studio](../operacion-studio.md).
+
 **Estado verificado el 25 de noviembre de 2026.** La compilación, TypeScript, ESLint y 20 pruebas pasaron. Existe el sitio público en ES/EN, el tema global y el acceso de Clerk. El archivo intenta consultar Hygraph. Inicio, detalle, disciplinas y series todavía incluyen datos de muestra. Mi espacio tiene cuatro pantallas en español con persistencia pendiente. Journal Studio está especificado en mockups y sigue pendiente de implementación. Git está inicializado y aún carece de un primer commit.
 
 ### Contrato editorial observado

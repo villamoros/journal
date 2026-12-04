@@ -2,6 +2,7 @@
 
 import { useAuth } from "@clerk/nextjs";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useFunctionalStorage } from "@/components/privacy-provider";
 import { DEFAULT_READER_STATE, parseReaderState, readerStorageKey, stateSchema, type ReaderCommand, type ReaderState } from "./state";
 
 type Snapshot = { state: ReaderState; revision: number };
@@ -48,13 +49,14 @@ function legacyState(userId: string) {
   }
 }
 
-function load(userId: string) {
+function load(userId: string, allowLegacyImport: boolean) {
   if (loading.has(userId)) return;
   const requestInProgress = (async () => {
     try {
       const snapshot = await request(userId);
-      const legacy = snapshot.revision === 0 ? legacyState(userId) : undefined;
-      publish(userId, legacy ? await request(userId, { action: "import", state: legacy }) : snapshot);
+      publish(userId, snapshot);
+      const legacy = allowLegacyImport && snapshot.revision === 0 ? legacyState(userId) : undefined;
+      if (legacy) publish(userId, await request(userId, { action: "import", state: legacy }));
     } catch (error) {
       if (error === authorizationRequired) publish(userId, authorizationRequired);
       else if (!snapshots.get(userId)) publish(userId, unavailable);
@@ -67,17 +69,24 @@ function load(userId: string) {
 
 export function useReaderState(enabled = true) {
   const { isLoaded, userId } = useAuth();
+  const allowLegacyImport = useFunctionalStorage() === true;
   const key = isLoaded && userId ? userId : null;
   const getSnapshot = useCallback(() => key ? snapshots.get(key) : undefined, [key]);
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, serverSnapshot);
 
+  const retry = useCallback(() => {
+    if (key && enabled) load(key, allowLegacyImport);
+  }, [allowLegacyImport, enabled, key]);
+
   useEffect(() => {
     if (!enabled || !key) return;
-    const refresh = () => load(key);
-    refresh();
-    window.addEventListener("focus", refresh);
-    return () => window.removeEventListener("focus", refresh);
-  }, [enabled, key]);
+    let active = true;
+    const inFlight = loading.get(key);
+    if (inFlight && allowLegacyImport) void inFlight.then(() => { if (active) retry(); });
+    else retry();
+    window.addEventListener("focus", retry);
+    return () => { active = false; window.removeEventListener("focus", retry); };
+  }, [allowLegacyImport, enabled, key, retry]);
 
   const update = useCallback((command: ReaderCommand) => {
     if (!key) return Promise.resolve(false);
@@ -102,6 +111,6 @@ export function useReaderState(enabled = true) {
     available: typeof snapshot === "object",
     authorizationRequired: snapshot === authorizationRequired,
     isLoaded: isLoaded && (!key || snapshot !== undefined),
-    userId, update,
+    userId, update, retry,
   };
 }

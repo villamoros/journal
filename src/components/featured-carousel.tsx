@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import { EditorialImage } from "./editorial-image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -40,8 +40,8 @@ export function FeaturedCarousel({ slides, locale }: { slides: Slide[]; locale: 
     onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}
     onFocus={() => setFocus(true)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocus(false); }}>
     <div className="hero-frame">
-      <Image src={slide?.cover?.url ?? "/images/editorial/coastal-cliffs.png"} alt={slide?.cover?.alt ?? ""} fill
-        sizes="(max-width: 900px) 100vw, 48vw" unoptimized={slide?.cover?.url.startsWith("https://")} />
+      <EditorialImage src={slide?.cover?.url ?? "/images/editorial/coastal-cliffs.webp"} alt={slide?.cover?.alt ?? ""} fill
+        sizes="(max-width: 900px) 100vw, 48vw" loading="eager" fetchPriority="high" />
     </div>
     <div aria-live={playing ? "off" : "polite"} className="featured-carousel-note">
       {slide ? <Link href={`/${locale}/articulos/${slide.slug}`} className="featured-note">

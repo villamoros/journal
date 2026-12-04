@@ -30,7 +30,9 @@ describe.skipIf(!hasTestPostgres)("community repository", () => {
     await repository.mutate(b, { action: "reply", threadId: id, body: "Respuesta compartida." }, undefined, epoch);
     const result = await repository.list({ ...esFeed, kind: "question", tag: "arquitectura" }, null);
     expect(result.entries).toMatchObject([{ id, replyCount: 1, canEdit: false, canReport: false }]);
-    expect(await repository.activity(epoch - 1)).toMatchObject({ pending: 0, daily: [{ comments: 0, replies: 1, threads: 1 }] });
+    expect(await repository.activity(epoch, epoch + 1)).toMatchObject([{ comments: 0, replies: 1, threads: 1 }]);
+    expect(await repository.activity(epoch - 1, epoch)).toEqual([]);
+    expect(await repository.pendingReports()).toBe(0);
     expect(JSON.stringify(result)).not.toContain(a.id);
     expect((await repository.list({ ...esFeed, locale: "en" }, null)).entries).toEqual([]);
     expect((await repository.list({ view: "thread", id, page: 1 }, a.id)).entries).toMatchObject([{ kind: "reply", canReport: true }]);
@@ -53,6 +55,7 @@ describe.skipIf(!hasTestPostgres)("community repository", () => {
     const id = await publish();
     const report = { action: "report", id, reason: "Requiere revisión." } as const;
     await repository.mutate(b, report, undefined, epoch + 1);
+    expect(await repository.pendingReports()).toBe(1);
     await expect(repository.mutate(b, report, undefined, epoch + 2)).rejects.toThrow("already_reported");
     expect((await repository.list(esFeed, null)).entries).toHaveLength(1);
     await expect(repository.moderationQueue(b, 1)).rejects.toThrow("owner_required");
@@ -60,6 +63,7 @@ describe.skipIf(!hasTestPostgres)("community repository", () => {
     const hide = { action: "moderate", id, decision: "hide", reason: "Decisión del propietario." } as const;
     await expect(repository.mutate(b, hide)).rejects.toThrow("owner_required");
     await repository.mutate(owner, hide, undefined, epoch + 3);
+    expect(await repository.pendingReports()).toBe(0);
     expect((await repository.list(esFeed, b.id)).entries).toEqual([]);
     await expect(repository.mutate(a, { action: "edit", id, body: "Cambio tras revisión." }, undefined, epoch + 4)).rejects.toThrow("entry_missing");
     await expect(repository.mutate(owner, hide, undefined, epoch + 5)).rejects.toThrow("already_reviewed");

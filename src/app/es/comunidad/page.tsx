@@ -2,17 +2,19 @@ import type { Metadata } from "next";
 
 import { CommunityFeed } from "@/components/community-feed";
 import { HomeHeader } from "@/components/home-header";
+import { journalPathAlternates } from "@/shared/config/site-url";
 
 export const metadata: Metadata = {
   title: "Comunidad — Villamoros Journal",
   description: "Conversaciones, preguntas, ideas y recursos sobre ingeniería, arquitectura y tecnología.",
+  alternates: journalPathAlternates("es", "/comunidad"),
 };
 
 export default function CommunityPage() {
   return (
     <>
       <HomeHeader />
-      <main className="community-page">
+      <main id="journal-main" tabIndex={-1} className="community-page">
         <div className="side-index community-side-index" aria-hidden="true"><span>05 / Comunidad</span><i /></div>
         <div className="community-shell page-shell">
           <header className="community-intro">

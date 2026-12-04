@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { revalidateEditorialPublicPages } from "@/modules/editorial/revalidate";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { requireOwner } from "@/modules/identity/auth/owner";
@@ -50,11 +51,6 @@ export async function deleteCalendarPlan(data: FormData) {
 
 export async function refreshEditorialCache() {
   await requireOwner();
-  for (const locale of ["es", "en"]) {
-    for (const path of ["", "/articulos", "/disciplinas", "/series", "/rss.xml"]) revalidatePath(`/${locale}${path}`);
-    revalidatePath(`/${locale}/articulos/[slug]`, "page");
-  }
-  revalidatePath("/");
-  revalidatePath("/sitemap.xml");
+  revalidateEditorialPublicPages();
   return "Se solicitó la revalidación del catálogo público.";
 }

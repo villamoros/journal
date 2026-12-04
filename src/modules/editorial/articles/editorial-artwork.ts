@@ -2,9 +2,9 @@ import type { ArticleSummary } from "./article-contract";
 
 const folder = "/images/editorial";
 const artwork = {
-  architecture: `${folder}/coastal-cliffs.png`,
-  engineering: `${folder}/modular-blocks.png`,
-  intelligence: `${folder}/windswept-pine.png`,
+  architecture: `${folder}/coastal-cliffs.webp`,
+  engineering: `${folder}/modular-blocks.webp`,
+  intelligence: `${folder}/windswept-pine.webp`,
   products: `${folder}/harbor.webp`,
   management: `${folder}/lighthouse.webp`,
   systems: `${folder}/mountains.webp`,

@@ -171,6 +171,57 @@ Para repetir la consulta de solo lectura en PowerShell, ejecuta `$env:VITEST_LIV
 - El monitor conserva sus muestras durante 35 días, incluida la latencia por intento, frescura del artículo más reciente y el identificador opaco de respuesta cuando existe. Con los artefactos descargados, `node scripts/summarize-journal-monitor.mjs carpeta-de-artefactos` resume la disponibilidad del primer intento, p95 de éxitos, recuperaciones por reintento y última frescura de los últimos 30 días.
 - El simulacro del monitor produjo una secuencia local de salida `0 → 1 → 0`. La caída a `503` se detectó tras dos intentos y generó una anotación de Actions. Al detener PostgreSQL en el build local, liveness se mantuvo en `200` y readiness bajó a `503` y recuperó `200` después de reiniciar la base. Repetir en Preview aislado, confirmar la entrega de la alerta y seguir el procedimiento de recuperación del Sprint 1.
 
+## Evidencia del Sprint 4
+
+- **Idioma y URL.** El HTML inicial de las rutas inglesas declara `lang="en"`. La raíz redirige de forma permanente a `/es`. Los canonicals usan `JOURNAL_SITE_URL`, con el dominio público del Journal como valor por defecto. Las páginas de archivo sin filtros conservan su paginación canónica. Las búsquedas, facetas y orden alternativo conservan su URL normalizada y emiten `noindex, follow`. Las páginas privadas y los despliegues de Preview emiten `X-Robots-Tag`.
+- **Artículos.** Los metadatos se incluyen en el HTML inicial. Las ediciones públicas emiten Open Graph y `BlogPosting` con los datos disponibles de la edición. Una traducción sólo emite `hreflang` si ambas ediciones están publicadas, son indexables y se enlazan entre sí. El esquema actual de Hygraph carece del vínculo `ArticleEdition.group → ArticleGroup.editions`. La reciprocidad se verificó con un par de ensayo. [Versiones localizadas](https://developers.google.com/search/docs/specialty/international/localized-versions)
+- **Distribución.** `robots.txt` anuncia el sitemap y las páginas enlazan su RSS por idioma. Los XML excluyen las ediciones `noIndex`. Una página incompleta del inventario produce `503` con `Retry-After`. Se comprobó en HTTP local que robots, sitemap, RSS en ambos idiomas y una edición publicada en español devuelven `200`.
+- **Frescura.** Studio y el webhook firmado de Hygraph solicitan la misma revalidación pública. El presupuesto inicial es de 60 segundos después de que Hygraph exponga el cambio. En Preview, publicar y retirar una edición de ensayo desde cada origen. Medir hasta que portada, archivo, detalle, sitemap y RSS coincidan, registrando por separado la propagación del proveedor y la de la aplicación. [Eventos de Hygraph](https://hygraph.com/docs/api-reference/basics/webhooks)
+- **Enlaces históricos.** Aplicar `006_editorial_article_paths.sql` antes de renombrar. Consultar el sitemap para registrar las rutas publicadas existentes y comprobar que se almacenaron. Al renombrar en Hygraph, actualizar juntos `slug` y `routeKey`, mantener `editionId` y reservar el slug anterior. Una ruta registrada redirige a la edición publicada actual. La prueba de PostgreSQL conserva el marcador y el comentario al renombrar, y verifica que una edición retirada deja de ser destino de la redirección.
+
+Queda pendiente repetir el ciclo de publicación y retirada con un par real de ediciones en un ambiente aislado de Hygraph y comprobar la tarjeta social desde la URL pública tras el despliegue.
+
+## Evidencia del Sprint 5
+
+- **Teclado.** El enlace de salto lleva el foco al contenido principal. El menú móvil enfoca el primer enlace y devuelve el foco a su botón con Escape. La búsqueda entra directamente al campo. El aviso de cookies vuelve al control que lo abrió y se integra al flujo en vistas estrechas o bajas. Studio conserva las herramientas de formato accesibles por teclado y devuelve el foco al lienzo al eliminar un bloque.
+- **Reflujo.** Se recorrió el archivo en el navegador a 320, 390, 768 y 1280 px. A 320 px la cabecera desbordaba en la primera prueba y se redujeron los espacios y la marca. Queda pendiente repetir la medición de 320 px tras ese ajuste, así como la prueba a zoom del 200 % y 400 % y con un lector de pantalla real.
+- **Tema e imágenes.** El arranque aplica la elección guardada antes de pintar si el navegador tiene consentimiento funcional. Sin ese permiso usa el tema del sistema y evita leer el almacenamiento opcional. La preferencia de cuenta se aplica cuando termina de cargar la sesión, lo que aún puede cambiar el tema después de la primera pintura. Próxima prueba en Preview con lectores de ensayo en Mi espacio y Studio. Las ilustraciones locales y las URL canónicas del CDN de Hygraph pasan por el optimizador de Next con tamaños responsive.
+- **Laboratorio.** Lighthouse 13.7.0 con simulación móvil, una ejecución por ruta de producción. Estas cifras corresponden al sitio publicado antes de desplegar el Sprint 5. No hay muestra de métricas de campo vinculada a este corte. [Core Web Vitals](https://web.dev/articles/vitals)
+
+| Ruta | Rendimiento | Accesibilidad automática | LCP | CLS | TBT |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Portada | 35 | 96 | 11,02 s | 0 | 4,06 s |
+| Archivo | 48 | 95 | 3,89 s | 0 | 3,92 s |
+| Artículo | 37 | 93 | 10,56 s | 0,001 | 5,65 s |
+
+Pasaron 91 pruebas, lint y la compilación. El servidor de desarrollo sirvió una portada optimizada como WebP con HTTP 200. El servidor compilado local no produjo una primera pintura bajo Lighthouse y agotó el tiempo de espera al conectar con Hygraph. Repetir la medición en Preview con el mismo perfil. La cobertura de indexación y las exclusiones quedan pendientes de revisión en Search Console.
+
+## Evidencia del Sprint 6
+
+- **Importación Markdown.** Neon tenía aplicadas las migraciones `001` a `003`. Se aplicó `004_studio_import_operations.sql` con `npm run db:migrate -- --through 004` y se verificó la presencia de las dos tablas. Studio abre el editor cuando puede leer la revisión confirmada de Hygraph. Las pruebas cubren la conversión a bloques, dos bloques de código en una sección, reintentos y reversión de fallos. Queda pendiente una carga desde Studio con sesión iniciada y un borrador de ensayo en Hygraph.
+- **E6.1.** Cada serie publicada tiene una URL por idioma y enlaza sus lecturas por volumen, parte, capítulo y posición. Los artículos permiten continuar al siguiente y volver a la serie. El catálogo ofrece una salida en el otro idioma si no hay traducción disponible. La prueba usa una serie en inglés con dos volúmenes y cuatro lecturas. La consulta real a Hygraph encontró cero series publicadas en ambos idiomas y cero ediciones publicadas en inglés. Falta publicar contenido editorial de referencia para verificar este recorrido en Preview.
+- **E6.2.** El catálogo público muestra 12 resultados por página y recorre todos los cursores de Hygraph. El calendario recupera las publicaciones del mes elegido. Se verificaron el orden y la cobertura con 61 registros de catálogo y 125 ediciones de calendario en pruebas. Falta repetir la comprobación con ese volumen en Preview.
+- **Validación.** Pasaron 95 pruebas con PostgreSQL, la prueba de contrato de Hygraph en modo de solo lectura, TypeScript, lint y la compilación de producción. En el servidor compilado local, ambos catálogos de Series mostraron el estado de preparación con HTTP 200. Una serie inexistente devolvió 404. Disciplinas y el sitemap devolvieron 200.
+
+## Evidencia del Sprint 7
+
+- **E7.1.** Mi espacio conserva la sección solicitada al renovar la autorización y permite reintentar tras errores. El historial previo del navegador sólo se importa con permiso funcional vigente. El ensayo local comprueba dos cuentas, marcadores, progreso, estado vacío, rechazo de acceso cruzado y recuperación después de 503.
+- **E7.2.** Un evento de eliminación de Clerk retira el estado privado y los aportes del titular, desvincula comprobantes y deja trazabilidad para el propietario. El ensayo envió un webhook firmado al manejador real con PostgreSQL aislado. Verificó el rechazo de una firma inválida, el aislamiento, la idempotencia y el bloqueo de escrituras posteriores. El [procedimiento de privacidad y permisos](privacidad-y-permisos.md) incluye responsable, inventario, plazos, excepciones y revisión de proveedores.
+- **E7.3.** Se comprobó la matriz de visitante, lector y propietario en las protecciones de páginas, la API y las acciones de servidor. Se mantiene un único rol de Studio hasta acordar el trabajo en equipo.
+
+Pasaron 100 pruebas, lint, TypeScript y la compilación. En HTTP local, Mi espacio redirigió al ingreso conservando la sección original en ambos idiomas. Las páginas privadas de Studio devolvieron 404 y las API 401 sin sesión. El rechazo de cookies funcionales quedó registrado en PostgreSQL y se recuperó al repetir la consulta con la cookie esencial.
+
+Pendiente para la revisión del Sprint en Preview: completar el flujo en navegador con dos sesiones de Clerk, procesar un webhook de una cuenta ficticia del entorno y comprobar su trazabilidad en Studio. El responsable debe aprobar los criterios de conservación y verificar el canal y los plazos de los proveedores.
+
+## Evidencia del Sprint 8
+
+- **E8.1.** El guardado, el autoguardado, la recuperación local y el control de concurrencia del editor quedaron en `use-studio-draft.ts`. El cliente de Studio valida las respuestas de la API y conserva los errores de revisión. Los estilos del lienzo se cargan desde el editor. La prueba integral con Hygraph simulado ejercita crear, importar, editar, previsualizar, publicar y retirar un artículo con dos bloques de código y otros formatos.
+- **E8.2.** Biblioteca recorre las páginas del catálogo. Se verificó el orden con un capítulo de 62 ediciones y el contrato de consulta con Hygraph real. Calendario identifica los recordatorios internos. Newsletter diferencia borradores, campañas, credenciales ausentes y acceso denegado. Brevo devolvió HTTP 401 desde el ambiente local. La programación y los envíos siguen como historias de backlog.
+- **E8.3.** El README explica las credenciales por ambiente y el flujo vigente. El [handoff de Studio](operacion-studio.md) detalla responsables operativos, ubicación del legado y criterios de retiro. El handoff de fase 0 se identifica como referencia histórica.
+- **E8.4.** El panel, Lectores y Analítica muestran la fuente de los indicadores. Los períodos comunitarios usan límites en hora de Bogotá. Un fallo de proveedor se distingue de un conteo válido en cero. La medición de audiencia queda pendiente de la aprobación de finalidad, datos y consentimiento aplicable.
+
+Pasaron 104 pruebas, la consulta de contrato en vivo con Hygraph, lint, TypeScript y compilación. El servidor compilado devolvió 404 para las páginas privadas de Studio y 401 para su API sin sesión. Queda pendiente recorrer el editor con una sesión de propietario y datos aislados en Preview, y verificar la lectura de campañas desde un ambiente autorizado por Brevo.
+
 ## Definición de terminado
 
 - Los criterios de la historia se demostraron y la evidencia quedó enlazada desde su tarjeta.

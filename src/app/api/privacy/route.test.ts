@@ -30,6 +30,7 @@ it("records the browser choice if Clerk cannot resolve the session, keeping acco
   const cookie = await post(cookieDecision);
   expect(cookie.status).toBe(200);
   expect(cookie.headers.get("set-cookie")).toContain("vj_privacy=");
+  expect(cookie.headers.getSetCookie()).toEqual(expect.arrayContaining([expect.stringMatching(/^vj_functional=;.*Max-Age=0/)]));
   expect(mocks.record).toHaveBeenCalledWith(expect.any(String), null, cookieDecision);
 
   const account = await post(authorization);
@@ -38,6 +39,15 @@ it("records the browser choice if Clerk cannot resolve the session, keeping acco
   const { requestId } = await account.json();
   expect(mocks.warn).toHaveBeenCalledWith({ requestId, operation: "privacy.session", reason: "unexpected" });
   expect(mocks.record).toHaveBeenCalledTimes(1);
+});
+
+it("sets the bootstrap marker only after saving functional consent", async () => {
+  mocks.auth.mockResolvedValue({ userId: null });
+  const response = await post({ ...cookieDecision, decision: "functional" });
+  expect(response.status).toBe(200);
+  expect(response.headers.getSetCookie()).toEqual(expect.arrayContaining([
+    expect.stringMatching(new RegExp(`^vj_functional=${LEGAL_VERSION};.*HttpOnly`)),
+  ]));
 });
 
 it("returns a searchable reference for a failed write and emits no consent cookie before persistence", async () => {

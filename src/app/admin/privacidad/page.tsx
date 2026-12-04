@@ -16,7 +16,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ p
   const page = Number.isInteger(current) && current > 0 && current <= 1000 ? current : 1;
   const scope = params.scope === "account" || params.scope === "cookies" ? params.scope : undefined;
   const href = (filter?: typeof scope, number = 1) => `/admin/privacidad?${new URLSearchParams({ page: String(number), ...(filter && { scope: filter }) })}`;
-  const result = await loadStudioData(() => privacyRepository().list(page, scope));
+  const [result, suppressions] = await Promise.all([
+    loadStudioData(() => privacyRepository().list(page, scope)),
+    loadStudioData(() => privacyRepository().recentSuppressions()),
+  ]);
   return <StudioShell active="/admin/privacidad" title="Registro de privacidad" description="Consulta las decisiones de cookies y autorizaciones de cuenta. Horario de Bogotá.">
     <nav className="studio-tabs" aria-label="Filtrar registros">
       <Link href={href()} aria-current={!scope ? "page" : undefined}>Todos</Link>
@@ -32,13 +35,27 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ p
           <tbody>{result.data.entries.map((entry) => <tr key={entry.id}>
             <td><time dateTime={entry.recorded_at.toISOString()}>{date.format(entry.recorded_at)}</time></td>
             <td>{decisions[entry.decision]}</td><td>{surfaces[entry.surface]} · {entry.locale.toUpperCase()}</td><td>{entry.version}</td>
-            <td>{entry.clerk_user_id ?? `Navegador ${entry.browser}`}</td><td><code>{entry.id}</code></td>
+            <td>{entry.detached ? "Cuenta desvinculada" : entry.clerk_user_id ?? `Navegador ${entry.browser}`}</td><td><code>{entry.id}</code></td>
           </tr>)}</tbody>
         </table></div>}
       {result.available && (page > 1 || result.data.hasNext) && <nav aria-label="Paginación de comprobantes" className="studio-pagination">
         {page > 1 && <Link href={href(scope, page - 1)}>← Anterior</Link>}<span>Página {page}</span>
         {page < 1000 && result.data.hasNext && <Link href={href(scope, page + 1)}>Siguiente →</Link>}
       </nav>}
+    </section>
+    <section className="studio-panel">
+      <h2>Supresiones recientes</h2>
+      <p className="studio-muted">Últimos 25 eventos procesados tras la eliminación en Clerk.</p>
+      {!suppressions.available ? <StudioNotice variant="error" title="No se pudo consultar la trazabilidad" /> :
+        !suppressions.data.length ? <StudioNotice title="Aún no hay supresiones registradas" /> :
+        <div className="studio-table-wrap"><table className="studio-table">
+          <thead><tr><th scope="col">Recibido</th><th scope="col">Evento</th><th scope="col">Bibliotecas eliminadas</th>
+            <th scope="col">Aportes retirados</th><th scope="col">Comprobantes desvinculados</th></tr></thead>
+          <tbody>{suppressions.data.map((event) => <tr key={event.reference}>
+            <td><time dateTime={event.received_at.toISOString()}>{date.format(event.received_at)}</time></td>
+            <td><code>{event.reference}</code></td><td>{event.reader_states}</td><td>{event.entries}</td><td>{event.receipts}</td>
+          </tr>)}</tbody>
+        </table></div>}
     </section>
   </StudioShell>;
 }

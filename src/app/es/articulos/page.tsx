@@ -1,8 +1,9 @@
 import { EditorialArchivePage, type EditorialArchiveProps } from "@/components/editorial-archive-page";
+import { archiveMetadata } from "@/modules/editorial/articles/editorial-seo";
 
-export const metadata = {
-  title: "Archivo editorial — Villamoros Journal",
-};
+export async function generateMetadata({ searchParams }: EditorialArchiveProps) {
+  return archiveMetadata("es", await searchParams);
+}
 
 export default function Page({ searchParams }: EditorialArchiveProps) {
   return <EditorialArchivePage locale="es" searchParams={searchParams} />;

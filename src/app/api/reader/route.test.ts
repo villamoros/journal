@@ -3,10 +3,10 @@ import { hasTestPostgres, testPostgres } from "@/shared/db/test-postgres";
 import { applyClerkProfileEvent } from "@/modules/identity/webhooks/profile-repository";
 import { DEFAULT_READER_STATE } from "@/modules/reader/state";
 
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), database: vi.fn(), authorized: vi.fn().mockResolvedValue(true) }));
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), database: vi.fn(), authorized: vi.fn().mockResolvedValue(true), functional: vi.fn().mockResolvedValue(true) }));
 vi.mock("server-only", () => ({}));
 vi.mock("@clerk/nextjs/server", () => ({ auth: mocks.auth }));
-vi.mock("@/modules/privacy/session", () => ({ accountPrivacyAuthorized: mocks.authorized }));
+vi.mock("@/modules/privacy/session", () => ({ accountPrivacyAuthorized: mocks.authorized, functionalStorageAuthorized: mocks.functional }));
 vi.mock("@/shared/db/postgres", async (original) => ({
   ...await original<typeof import("@/shared/db/postgres")>(), postgres: mocks.database,
 }));
@@ -44,6 +44,9 @@ it.skipIf(!hasTestPostgres)("isolates accounts, merges concurrent reading comman
   expect((await get("reader-b")).status).toBe(403);
   expect((await post("reader-a", {}, "https://elsewhere.example.test")).status).toBe(403);
   const importCommand = { action: "import", state: { ...DEFAULT_READER_STATE, entries: [{ ...article, progress: 10, updatedAt: 1 }] } };
+  mocks.functional.mockResolvedValueOnce(false);
+  expect((await post("reader-a", importCommand)).status).toBe(403);
+  expect(await (await get("reader-a")).json()).toEqual({ state: DEFAULT_READER_STATE, revision: 0 });
   expect((await post("reader-a", importCommand)).status).toBe(200);
   await Promise.all([
     post("reader-a", { action: "article", article, saved: true }),
@@ -57,7 +60,11 @@ it.skipIf(!hasTestPostgres)("isolates accounts, merges concurrent reading comman
   expect(await reader.json()).toMatchObject({ state: { entries: [{ id: article.id, progress: 85, savedAt: expect.any(Number) }] } });
   mocks.auth.mockResolvedValue({ userId: "reader-b" });
   expect((await post("reader-a", importCommand)).status).toBe(403);
+  mocks.authorized.mockRejectedValueOnce(new Error("database disconnected"));
+  expect((await get("reader-b")).status).toBe(503);
   expect(await (await get("reader-b")).json()).toEqual({ state: DEFAULT_READER_STATE, revision: 0 });
+  mocks.auth.mockResolvedValue({ userId: "reader-a" });
+  expect(await (await get("reader-a")).json()).toMatchObject({ state: { entries: [{ id: article.id, progress: 85 }] } });
 });
 
 it.skipIf(!hasTestPostgres)("deletes private state on a signed-event command and ignores duplicate or stale profile events", async () => {

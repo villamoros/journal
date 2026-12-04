@@ -1,9 +1,9 @@
 import Image from "next/image";
 import Link from "next/link";
 
-import type { ArticleLocale } from "@/modules/editorial/articles/article-contract";
+import type { ArchiveParams, ArticleLocale } from "@/modules/editorial/articles/article-contract";
 import { loadEditorialCatalog } from "@/modules/editorial/articles/editorial-catalog";
-import { ArticleArchive, type ArchiveParams } from "./article-archive";
+import { ArticleArchive } from "./article-archive";
 import { HomeHeader } from "./home-header";
 import { ArrowRight, Layers } from "./icons";
 
@@ -15,7 +15,7 @@ export async function EditorialArchivePage({ locale, searchParams }: EditorialAr
   const path = `/${locale}/articulos`;
   return <>
     <HomeHeader />
-    <main className="archive-page" lang={locale}>
+    <main id="journal-main" tabIndex={-1} className="archive-page" lang={locale}>
       <div className="archive-layout page-shell">
         <aside className="archive-rail">
           <section>

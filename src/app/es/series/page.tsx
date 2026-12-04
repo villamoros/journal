@@ -1,7 +1,9 @@
-import { EditorialCatalogPage } from "@/components/editorial-catalog-page";
+import { catalogMetadata, EditorialCatalogPage, type CatalogPageProps } from "@/components/editorial-catalog-page";
 
-export const metadata = { title: "Series académicas — Villamoros Journal" };
+export async function generateMetadata({ searchParams }: CatalogPageProps) {
+  return catalogMetadata("es", "Series académicas", "/series", (await searchParams).page);
+}
 
-export default function Page() {
-  return <EditorialCatalogPage locale="es" kind="series" />;
+export default function Page({ searchParams }: CatalogPageProps) {
+  return <EditorialCatalogPage locale="es" kind="series" searchParams={searchParams} />;
 }

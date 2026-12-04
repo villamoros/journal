@@ -1,0 +1,24 @@
+name: Publicaciones programadas
+
+on:
+  schedule:
+    - cron: '2-59/5 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  publish:
+    if: vars.JOURNAL_SCHEDULER_ORIGIN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      JOURNAL_SCHEDULER_ORIGIN: ${{ vars.JOURNAL_SCHEDULER_ORIGIN }}
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+    steps:
+      - name: Procesar publicaciones vencidas
+        run: |
+          test -n "$CRON_SECRET"
+          curl --silent --show-error --fail --max-time 115 --proto '=https' \
+            --header "Authorization: Bearer $CRON_SECRET" \
+            "${JOURNAL_SCHEDULER_ORIGIN%/}/api/jobs/editorial"

@@ -1,4 +1,4 @@
-import Image from "next/image";
+import { EditorialImage } from "./editorial-image";
 import type { EditorialBlock } from "@/modules/editorial/articles/article-contract";
 import { journalBlockMarker, readJournalBlock, videoEmbed } from "@/modules/editorial/articles/journal-block";
 import { EditorialVideo } from "./editorial-video";
@@ -10,7 +10,7 @@ export function EditorialMediaBlock({ block, anchor, english = false, preview = 
   switch (block.__typename) {
     case "FigureBlock":
       return block.asset ? <figure className="editorial-figure">
-        <Image src={block.asset.url} alt={block.alt ?? ""} width={900} height={500} unoptimized />
+        <EditorialImage src={block.asset.url} alt={block.alt ?? ""} width={900} height={500} />
         {block.caption && <figcaption>{block.caption}</figcaption>}
       </figure> : null;
     case "CodeBlock":

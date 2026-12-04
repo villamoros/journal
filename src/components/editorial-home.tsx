@@ -1,4 +1,4 @@
-import Image from "next/image";
+import { EditorialImage } from "./editorial-image";
 import Link from "next/link";
 import { connection } from "next/server";
 
@@ -21,7 +21,7 @@ export async function EditorialHome({ locale }: { locale: ArticleLocale }) {
     : [["articulos", "Recent articles", "Latest Journal publications."], ["series", "Academic series", "Progressive reading collections."], ["comunidad", "Community", "Shared discussion and ideas."]];
   return <>
     <HomeHeader />
-    <main lang={locale}>
+    <main id="journal-main" tabIndex={-1} lang={locale}>
       <section className="hero page-shell" aria-labelledby="hero-title">
         <div className="hero-copy">
           <div className="eyebrow"><span />Villamoros Journal</div>
@@ -43,7 +43,7 @@ export async function EditorialHome({ locale }: { locale: ArticleLocale }) {
             {articles.map((article) => {
               const href = `${prefix}/articulos/${article.slug}`;
               return <article className="article-card" key={article.editionId}>
-                <Link href={href} className="article-image" aria-label={article.title}><Image src={articleArtwork(article).url} alt="" fill sizes="(max-width: 700px) 100vw, 26vw" unoptimized={Boolean(article.cover)} /></Link>
+                <Link href={href} className="article-image" aria-label={article.title}><EditorialImage src={articleArtwork(article).url} alt="" fill sizes="(max-width: 700px) 100vw, 26vw" /></Link>
                 <small>{article.disciplines.map(({ name }) => name).join(" · ")}</small>
                 <h3><Link href={href}>{article.title}</Link></h3>
                 {article.readingMinutes ? <footer>{article.readingMinutes} min</footer> : null}

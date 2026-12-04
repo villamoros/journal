@@ -54,7 +54,11 @@ export async function GET(request: Request) {
     }
     const repository = communityRepository();
     const article = query.view === "article" ? await getPublishedArticle(query.locale, query.slug) : undefined;
-    return reply(await repository.list(query, userId, article?.editionId));
+    const entries = await repository.list(query, userId, article?.editionId);
+    if ("thread" in entries && entries.thread?.kind === "comment" && entries.thread.articleSlug) {
+      await getPublishedArticle(entries.thread.locale, entries.thread.articleSlug);
+    }
+    return reply(entries);
   } catch (error) {
     return errorResponse(error);
   }
@@ -73,6 +77,12 @@ export async function POST(request: Request) {
     if (command.action === "moderate" && !owner) return reply({ error: "owner_required" }, 403);
     const repository = communityRepository();
     const article = command.action === "comment" ? await getPublishedArticle(command.locale, command.slug) : undefined;
+    if (command.action === "reply") {
+      const discussion = await repository.list({ view: "thread", id: command.threadId, page: 1 }, userId);
+      if ("thread" in discussion && discussion.thread?.kind === "comment" && discussion.thread.articleSlug) {
+        await getPublishedArticle(discussion.thread.locale, discussion.thread.articleSlug);
+      }
+    }
     let name = "";
     if (command.action === "publish" || command.action === "comment" || command.action === "reply") {
       const user = await currentUser();

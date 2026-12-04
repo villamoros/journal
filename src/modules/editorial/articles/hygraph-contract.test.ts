@@ -23,6 +23,9 @@ it.skipIf(process.env.VITEST_LIVE_HYGRAPH !== "1")("checks the bilingual Hygraph
   const studio = createStudioRepository(execute);
   const drafts = await studio.list({ stage: "DRAFT", page: 1, search: "" });
   const images = await studio.images("");
+  const library = await studio.library();
+  expect(library).toMatchObject({ series: expect.any(Array), chapters: expect.any(Array), entries: expect.any(Array) });
+  expect(await studio.calendarDrafts("2026-12-01T05:00:00.000Z", "2027-01-01T05:00:00.000Z")).toEqual(expect.any(Array));
   for (const locale of ["es", "en"] as const) {
     for (const kind of ["series", "disciplines"] as const) {
       const catalog = await readCatalogSection(locale, kind, execute);

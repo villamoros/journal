@@ -5,7 +5,7 @@ import { unstable_rethrow } from "next/navigation";
 import { NextResponse } from "next/server";
 import { assertSameOrigin, readCommunityJson } from "@/modules/community/http";
 import { CommunityError } from "@/modules/community/contracts";
-import { COOKIE_MAX_AGE, PRIVACY_COOKIE, privacyCommand } from "@/modules/privacy/contracts";
+import { COOKIE_MAX_AGE, FUNCTIONAL_COOKIE, LEGAL_VERSION, PRIVACY_COOKIE, privacyCommand } from "@/modules/privacy/contracts";
 import { newPrivacyToken, privacyRepository, validPrivacyToken } from "@/modules/privacy/repository";
 import { limitAnonymousRequest } from "@/shared/security/anonymous-rate-limit";
 import { logger } from "@/shared/observability/logger";
@@ -23,11 +23,23 @@ function privacyFailure(requestId: string, operation: string, error: unknown) {
   logger.warn({ requestId, operation, reason });
 }
 
-export async function GET() {
+function cookieOptions(request: Request) {
+  return { httpOnly: true, secure: new URL(request.url).protocol === "https:", sameSite: "lax" as const, path: "/" };
+}
+
+export async function GET(request: Request) {
   const requestId = randomUUID();
   try {
-    const token = validPrivacyToken((await cookies()).get(PRIVACY_COOKIE)?.value);
-    return response({ decision: token ? await privacyRepository().cookies(token) : null });
+    const store = await cookies();
+    const token = validPrivacyToken(store.get(PRIVACY_COOKIE)?.value);
+    const decision = token ? await privacyRepository().cookies(token) : null;
+    const result = response({ decision });
+    if (decision === "functional" && store.get(FUNCTIONAL_COOKIE)?.value !== LEGAL_VERSION) {
+      result.cookies.set(FUNCTIONAL_COOKIE, LEGAL_VERSION, { ...cookieOptions(request), maxAge: COOKIE_MAX_AGE });
+    } else if (decision !== "functional" && store.has(FUNCTIONAL_COOKIE)) {
+      result.cookies.set(FUNCTIONAL_COOKIE, "", { ...cookieOptions(request), maxAge: 0 });
+    }
+    return result;
   } catch (error) {
     unstable_rethrow(error);
     privacyFailure(requestId, "privacy.read", error);
@@ -55,11 +67,12 @@ export async function POST(request: Request) {
     const token = validPrivacyToken((await cookies()).get(PRIVACY_COOKIE)?.value) ?? newPrivacyToken();
     await privacyRepository().record(token, userId, parsed.data);
     const result = response({ saved: true });
-    const host = new URL(request.url);
-    result.cookies.set(PRIVACY_COOKIE, token, {
-      httpOnly: true, secure: process.env.NODE_ENV === "production" && host.hostname !== "localhost" && host.hostname !== "127.0.0.1",
-      sameSite: "lax", path: "/", maxAge: COOKIE_MAX_AGE,
-    });
+    const options = cookieOptions(request);
+    result.cookies.set(PRIVACY_COOKIE, token, { ...options, maxAge: COOKIE_MAX_AGE });
+    if (parsed.data.scope === "cookies") {
+      const functional = parsed.data.decision === "functional";
+      result.cookies.set(FUNCTIONAL_COOKIE, functional ? LEGAL_VERSION : "", { ...options, maxAge: functional ? COOKIE_MAX_AGE : 0 });
+    }
     return result;
   } catch (error) {
     unstable_rethrow(error);

@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export const LEGAL_VERSION = "2026-11-27";
 export const PRIVACY_COOKIE = "vj_privacy";
+export const FUNCTIONAL_COOKIE = "vj_functional";
 export const COOKIE_MAX_AGE = 180 * 24 * 60 * 60;
 export const THEME_STORAGE_KEY = "villamoros-journal:theme:v1";
 export const legalPaths = {

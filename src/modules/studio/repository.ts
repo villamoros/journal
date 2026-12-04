@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { GraphqlExecutor } from "@/modules/editorial/articles/article-repository";
 import { journalBlockMarker, readJournalBlock } from "@/modules/editorial/articles/journal-block";
 import { HygraphRequestError } from "@/shared/graphql/hygraph-error";
+import { readConnection } from "@/shared/graphql/read-connection";
 import { waitForEditorialRevision } from "@/modules/editorial/articles/article-revision";
 import { draftEdition, draftListItem, studioId, studioImage, studioSection, StudioError, type DraftEdition, type StudioBlockInput, type StudioCommand, type StudioSection } from "./contracts";
 import { parseStudioMarkdown } from "./markdown-import";
@@ -150,8 +151,8 @@ export function createStudioRepository(execute: GraphqlExecutor) {
     }
   }
 
-  async function list({ stage, page, search, publishedRange }: {
-    stage: "DRAFT" | "PUBLISHED"; page: number; search: string; publishedRange?: { start: string; end: string };
+  async function list({ stage, page, search }: {
+    stage: "DRAFT" | "PUBLISHED"; page: number; search: string;
   }) {
     const data = z.object({
       articleEditions: z.array(draftListItem),
@@ -159,11 +160,37 @@ export function createStudioRepository(execute: GraphqlExecutor) {
     }).parse(await execute(`query StudioList($stage: Stage!, $skip: Int!, $first: Int!, $where: ArticleEditionWhereInput!) {
       articleEditions(stage: $stage, skip: $skip, first: $first, orderBy: ${stage === "PUBLISHED" ? "publishedAt_DESC" : "updatedAt_DESC"}, where: $where) { ${listFields} }
       articleEditionsConnection(stage: $stage, where: $where) { aggregate { count } }
-    }`, { stage, skip: (page - 1) * pageSize, first: publishedRange ? 100 : pageSize, where: {
+    }`, { stage, skip: (page - 1) * pageSize, first: pageSize, where: {
       ...(search ? { _search: search } : {}),
-      ...(publishedRange ? { publishedAt_gte: publishedRange.start, publishedAt_lt: publishedRange.end } : {}),
     } }));
     return { entries: data.articleEditions, total: data.articleEditionsConnection.aggregate.count, pageSize };
+  }
+
+  async function calendar(start: string, end: string) {
+    const entries = await readConnection(async (after) => {
+      const response = await execute(`query StudioCalendar($where: ArticleEditionWhereInput!, $after: String) {
+        entries: articleEditionsConnection(stage: PUBLISHED, where: $where, first: 50, after: $after, orderBy: id_ASC) {
+          pageInfo { hasNextPage endCursor } edges { node { ${listFields} } }
+        }
+      }`, { after, where: { publishedAt_gte: start, publishedAt_lt: end } });
+      return z.object({ entries: z.unknown() }).parse(response).entries;
+    }, draftListItem);
+    return entries.sort((a, b) => Date.parse(a.publishedAt ?? a.updatedAt) - Date.parse(b.publishedAt ?? b.updatedAt) || a.id.localeCompare(b.id));
+  }
+
+  async function calendarDrafts(start: string, end: string) {
+    const node = draftListItem.extend({ published: z.array(z.object({ updatedAt: draftListItem.shape.updatedAt })).default([]) });
+    const entries = await readConnection(async (after) => {
+      const response = await execute(`query StudioCalendarDrafts($where: ArticleEditionWhereInput!, $after: String) {
+        entries: articleEditionsConnection(stage: DRAFT, where: $where, first: 50, after: $after, orderBy: id_ASC) {
+          pageInfo { hasNextPage endCursor } edges { node {
+            ${listFields} published: documentInStages(stages: [PUBLISHED], includeCurrent: false) { updatedAt }
+          } }
+        }
+      }`, { after, where: { updatedAt_gte: start, updatedAt_lt: end } });
+      return z.object({ entries: z.unknown() }).parse(response).entries;
+    }, node);
+    return entries.filter((entry) => !entry.published[0] || Date.parse(entry.updatedAt) > Date.parse(entry.published[0].updatedAt));
   }
 
   async function bodyReady() {
@@ -332,21 +359,30 @@ export function createStudioRepository(execute: GraphqlExecutor) {
   async function library() {
     const id = studioId;
     const parent = z.object({ id }).nullish();
-    const named = z.object({ id, title: z.string() });
-    return z.object({
-      series: z.array(z.object({ id, name: z.string() })),
-      volumes: z.array(named.extend({ serie: parent })),
-      parts: z.array(named.extend({ seriesVolume: parent })),
-      chapters: z.array(named.extend({ seriesPart: parent })),
-      entries: z.array(draftListItem.extend({ seriesChapter: parent })),
-    }).parse(await execute(`query StudioLibrary {
-      series(stage: PUBLISHED, first: 50, orderBy: order_ASC) { id name }
-      volumes: seriesVolumes(stage: PUBLISHED, first: 50, orderBy: order_ASC) { id title serie { id } }
-      parts: seriesParts(stage: PUBLISHED, first: 50, orderBy: order_ASC) { id title seriesVolume { id } }
-      chapters: seriesChapters(stage: PUBLISHED, first: 50, orderBy: order_ASC) { id title seriesPart { id } }
-      entries: articleEditions(stage: PUBLISHED, first: 50, orderBy: seriesPosition_ASC) { ${listFields} seriesChapter { id } }
-    }`, {}));
+    const order = z.number().nullish();
+    const node = z.object({ id, order });
+    const titled = node.extend({ title: z.string() });
+    const [series, volumes, parts, chapters, entries] = await Promise.all([
+      published("series", "id name order", node.extend({ name: z.string() })),
+      published("seriesVolumes", "id title order serie { id }", titled.extend({ serie: parent })),
+      published("seriesParts", "id title order seriesVolume { id }", titled.extend({ seriesVolume: parent })),
+      published("seriesChapters", "id title order seriesPart { id }", titled.extend({ seriesPart: parent })),
+      published("articleEditions", `${listFields} order: seriesPosition seriesChapter { id }`, draftListItem.extend({ seriesChapter: parent, order })),
+    ]);
+    return { series, volumes, parts, chapters, entries };
+
+    async function published<T extends { id: string; order?: number | null }>(collection: string, fields: string, schema: z.ZodType<T>) {
+      const rows = await readConnection(async (after) => {
+        const response = await execute(`query StudioLibrary($after: String) {
+          records: ${collection}Connection(stage: PUBLISHED, orderBy: id_ASC, first: 50, after: $after) {
+            pageInfo { hasNextPage endCursor } edges { node { ${fields} } }
+          }
+        }`, { after });
+        return z.object({ records: z.unknown() }).parse(response).records;
+      }, schema);
+      return rows.sort((a, b) => (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER) || a.id.localeCompare(b.id));
+    }
   }
 
-  return { list, get, create, mutate, library, bodyReady, images };
+  return { list, get, create, mutate, library, bodyReady, images, calendar, calendarDrafts };
 }

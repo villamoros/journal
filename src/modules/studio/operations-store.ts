@@ -36,7 +36,7 @@ export function createStudioOperations(db: ReturnType<typeof postgres>) {
       return input.id;
     },
     async editorialPlans(start: string, end: string) {
-      const result = await db.query<EditorialPlan>("SELECT id, title, day, language FROM editorial_plans WHERE day >= $1 AND day < $2 ORDER BY day, title", [start, end]);
+      const result = await db.query<EditorialPlan>("SELECT id, title, day, language FROM editorial_plans WHERE day >= $1 AND day < $2 ORDER BY day, title, id", [start, end]);
       return result.rows;
     },
     async createEditorialPlan(plan: EditorialPlan) {

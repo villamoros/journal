@@ -5,7 +5,7 @@ import { articleLocaleSchema, parseArticleSlug } from "@/modules/editorial/artic
 import { waitForEditorialRevision } from "@/modules/editorial/articles/article-revision";
 import { z } from "zod";
 import { queryDraftDetail } from "@/modules/editorial/articles/article-service";
-import { AuthenticationRequiredError, OwnerAccessRequiredError, requireOwner } from "@/modules/identity/auth/owner";
+import { requireStudioPageOwner } from "@/modules/studio/service";
 
 export const dynamic = "force-dynamic";
 export const metadata = { robots: { index: false, follow: false } };
@@ -13,12 +13,7 @@ export const metadata = { robots: { index: false, follow: false } };
 export default async function PreviewPage({ params, searchParams }: {
   params: Promise<{ locale: string; slug: string }>; searchParams: Promise<{ revision?: string | string[] }>;
 }) {
-  try {
-    await requireOwner();
-  } catch (error) {
-    if (error instanceof AuthenticationRequiredError || error instanceof OwnerAccessRequiredError) notFound();
-    throw error;
-  }
+  await requireStudioPageOwner();
 
   const { locale: value, slug } = await params;
   const locale = articleLocaleSchema.safeParse(value);
@@ -34,7 +29,7 @@ export default async function PreviewPage({ params, searchParams }: {
   const article = await (expected.success ? waitForEditorialRevision(read, expected.data).then((result) => result ?? undefined)
     : read()).catch(() => undefined);
   if (article === null) notFound();
-  if (!article) return <main className="page-shell archive-empty" lang={locale.data}>
+  if (!article) return <main id="journal-main" tabIndex={-1} className="page-shell archive-empty" lang={locale.data}>
     <h1>{locale.data === "es" ? "Vista previa no disponible" : "Preview unavailable"}</h1>
     {expected.success && <p>{locale.data === "es" ? "Si acabas de guardar el borrador, vuelve a cargar esta página." : "Reload this page if you just saved the draft."}</p>}
   </main>;

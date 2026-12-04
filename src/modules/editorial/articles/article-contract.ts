@@ -23,6 +23,15 @@ export const articleListQuerySchema = z.object({
 
 export type ArticleLocale = z.infer<typeof articleLocaleSchema>;
 export type ArticleListQuery = z.infer<typeof articleListQuerySchema>;
+export type ArchiveParams = Record<string, string | string[] | undefined>;
+
+export function parseArchiveFilters(locale: ArticleLocale, params: ArchiveParams): ArticleListQuery {
+  const parsed = articleListQuerySchema.safeParse({
+    ...params, locale, limit: 12, discipline: params.discipline || params.disciplina || undefined,
+    series: params.series || undefined, type: params.type || undefined, time: params.time || undefined,
+  });
+  return parsed.data ?? { locale, page: 1, limit: 12, sort: "recent" };
+}
 
 export type ArticleTaxonomy = {
   id: string;

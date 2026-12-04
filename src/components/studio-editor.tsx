@@ -3,72 +3,24 @@
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition, type FormEvent } from "react";
 
-import { markdownImportLimit, studioBlockInput, studioSections, type DraftEdition, type StudioBlockInput, type StudioCommand, type StudioSection } from "@/modules/studio/contracts";
+import { markdownImportLimit, studioBlockInput, type DraftEdition, type StudioBlockInput, type StudioCommand, type StudioSection } from "@/modules/studio/contracts";
+import { sendStudioCommand, studioErrorMessage } from "@/modules/studio/client";
+import { fields, newSection, useStudioDraft, type StudioEditorProps } from "@/modules/studio/use-studio-draft";
+import "./studio-editor.css";
 import { readJournalBlock } from "@/modules/editorial/articles/journal-block";
 import { sectionRange } from "@/modules/studio/section-range";
-import { plainParagraphs, richTextPlainText } from "@/modules/studio/rich-text";
+import { richTextPlainText } from "@/modules/studio/rich-text";
 import { ArrowUpRight, CheckSquare, Edit, Menu, Settings } from "./icons";
 import { StudioBlockComposer, studioBlockKinds } from "./studio-block-composer";
 import { EditorialMediaBlock } from "./editorial-media-block";
+import { StudioSchedule, type ScheduleView } from "./studio-schedule";
 
 const StudioRichEditor = dynamic(() => import("./studio-rich-editor").then((module) => module.StudioRichEditor), {
   ssr: false,
   loading: () => <div className="studio-writing-placeholder" role="status">Cargando editor…</div>,
 });
-
-const messages: Record<string, string> = {
-  markdown_empty: "El archivo no tiene contenido de artículo después del título.",
-  markdown_section_limit: "Una sección supera el límite de texto. Divide el contenido con encabezados o acorta el encabezado.",
-  markdown_block_limit: "Un bloque supera los límites del Journal. Revisa la longitud del código, la cita o las dimensiones de la tabla.",
-  markdown_import_rolled_back: "Hygraph rechazó un lote y Studio retiró los bloques que alcanzó a importar. Recarga el borrador antes de reintentar.",
-  markdown_import_partial: "La importación se interrumpió. Recarga y revisa qué bloques quedaron guardados antes de volver a importar el archivo.",
-  import_confirmation_pending: "Hay una importación sin confirmar para esta revisión. Abre el borrador y revisa los bloques antes de continuar.",
-  import_operation_mismatch: "La operación corresponde a otra revisión o archivo. Abre el borrador para comprobar su estado.",
-  import_storage_unavailable: "El registro de importaciones no está disponible. El archivo sigue en tu equipo.",
-  hygraph_permission: "El token de Studio carece del permiso de Hygraph para esta operación.",
-  hygraph_request_limit: "Hygraph rechazó la solicitud por tamaño. Reduce la extensión del bloque o guarda los cambios en secciones más pequeñas.",
-  hygraph_schema: "El esquema de Hygraph no admite un campo o componente que requiere esta operación.",
-  hygraph_validation: "Hygraph rechazó el formato de un campo o bloque del borrador.",
-  hygraph_timeout: "Hygraph tardó demasiado en responder. Recarga el borrador para confirmar qué cambios se guardaron.",
-  invalid_input: "Revisa el título y los límites de los campos.",
-  revision_conflict: "Hay una versión más reciente en Hygraph. Conserva tus cambios antes de recargar.",
-  language_unavailable: "Este idioma todavía no está habilitado en Hygraph.",
-  schema_requires_hygraph: "El esquema de Hygraph requiere campos adicionales para crear esta edición.",
-  route_exists: "Ya existe una edición con esta ruta en el idioma seleccionado.",
-  route_mismatch: "La ruta cambió en Hygraph. Recarga la edición para continuar.",
-  body_required: "Guarda al menos una sección antes de publicar.",
-  body_schema_unavailable: "Hygraph todavía no admite el cuerpo. Tu texto sigue disponible en esta pestaña.",
-  section_empty: "Escribe texto en cada sección que quieras guardar.",
-  section_read_only: "Una sección cambió o contiene formato avanzado. Recarga la edición antes de modificarla.",
-  section_limit: "La edición alcanzó el límite de secciones.",
-  invalid_body: "El cuerpo supera los límites del editor. Divide las secciones muy largas.",
-  image_unavailable: "Selecciona una imagen que siga publicada en Hygraph.",
-  formatted_summary: "El resumen contiene formato. Edítalo en Hygraph.",
-  write_not_configured: "Falta configurar el token de escritura de Studio.",
-  draft_missing: "El borrador ya no está disponible.",
-  hygraph_rejected: "Hygraph rechazó la operación. Comprueba los permisos de la credencial de Studio y el estado de la edición.",
-  sign_in_required: "Tu sesión expiró. Inicia sesión de nuevo.",
-  owner_required: "Solo la cuenta propietaria puede modificar artículos.",
-};
-
-async function send(command: StudioCommand): Promise<{
-  id?: string; revision?: string; deleted?: boolean; savedSections?: DraftEdition["bodyBlocks"];
-}> {
-  const response = await fetch("/api/studio", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(command),
-  });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error);
-  return result;
-}
-
-function errorMessage(cause: unknown) {
-  return (cause instanceof Error && messages[cause.message]) || "La operación no se pudo confirmar. Revisa la edición en Hygraph antes de reintentar.";
-}
 
 function downloadDraft(filename: string, content: Blob) {
   const url = URL.createObjectURL(content);
@@ -93,11 +45,11 @@ export function StudioCreateForm({ writable }: { writable: boolean }) {
     setError("");
     const form = new FormData(event.currentTarget);
     try {
-      const result = await send({ action: "create", title: String(form.get("title")), slug: String(form.get("slug")), locale: form.get("locale") === "en" ? "en" : "es" });
+      const result = await sendStudioCommand({ action: "create", title: String(form.get("title")), slug: String(form.get("slug")), locale: form.get("locale") === "en" ? "en" : "es" });
       if (!result.id) throw new Error("missing_result");
       router.push(`/admin/editorial/${result.id}`);
     } catch (cause) {
-      setError(errorMessage(cause));
+      setError(studioErrorMessage(cause));
       setBusy(false);
       lock.current = false;
     }
@@ -114,34 +66,17 @@ export function StudioCreateForm({ writable }: { writable: boolean }) {
   </form>;
 }
 
-const fields = [
-  ["title", "Título", 180],
-  ["dek", "Subtítulo", 320],
-  ["excerpt", "Extracto", 400],
-  ["seoTitle", "Título SEO", 100],
-  ["seoDescription", "Descripción SEO", 200],
-  ["summary", "Resumen", 1000],
-] as const;
-type Fields = Record<(typeof fields)[number][0], string>;
-
-function newSection(anchorId: string): StudioSection {
-  return { anchorId, heading: "", headingLevel: 2, content: plainParagraphs("") };
-}
-
-type StudioEditorProps = {
-  edition: Omit<DraftEdition, "summary">; summary: string | null; sections: StudioSection[];
-  initialAnchor: string; bodyReady: boolean; writable: boolean;
-};
-
 type PendingImport = { operationId: string; revision: string; fingerprint: string };
 const definiteImportFailures = new Set(["revision_conflict", "draft_missing", "section_limit", "markdown_empty",
   "markdown_section_limit", "markdown_block_limit", "image_unavailable", "markdown_import_rolled_back",
   "hygraph_permission", "hygraph_request_limit", "hygraph_schema", "hygraph_validation"]);
 
-export function StudioEditorEntry({ openEditor, ...props }: StudioEditorProps & { openEditor: boolean }) {
+type EditorPublication = { schedule?: ScheduleView; workerConfigured: boolean };
+
+export function StudioEditorEntry({ openEditor, ...props }: StudioEditorProps & EditorPublication & { openEditor: boolean }) {
   const { edition, writable, bodyReady } = props;
   const router = useRouter();
-  const [editing, setEditing] = useState(openEditor || !writable || !bodyReady);
+  const [editing, setEditing] = useState(false);
   const [file, setFile] = useState<File>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -188,7 +123,7 @@ export function StudioEditorEntry({ openEditor, ...props }: StudioEditorProps & 
       const current = previous ?? { operationId: crypto.randomUUID(), revision: edition.updatedAt, fingerprint };
       operation.current = current;
       try { sessionStorage.setItem(storageKey, JSON.stringify(current)); } catch { /* Storage can be disabled. */ }
-      const result = await send({ action: "importMarkdown", id: edition.id, revision: current.revision, operationId: current.operationId, markdown });
+      const result = await sendStudioCommand({ action: "importMarkdown", id: edition.id, revision: current.revision, operationId: current.operationId, markdown });
       const revision = result.revision;
       if (!revision) throw new Error("missing_result");
       operation.current = undefined;
@@ -196,21 +131,20 @@ export function StudioEditorEntry({ openEditor, ...props }: StudioEditorProps & 
       setFile(undefined);
       startNavigation(() => {
         router.replace(`/admin/editorial/${edition.id}?revision=${encodeURIComponent(revision)}`);
-        setEditing(true);
       });
     } catch (cause) {
       if (storageKey && cause instanceof Error && definiteImportFailures.has(cause.message)) {
         operation.current = undefined;
         try { sessionStorage.removeItem(storageKey); } catch { /* Storage can be disabled. */ }
       }
-      setError(errorMessage(cause));
+      setError(studioErrorMessage(cause));
     } finally {
       pending.current = false;
       setBusy(false);
     }
   }
 
-  if (editing) return <StudioEditor key={`${edition.id}:${edition.updatedAt}`} {...props} />;
+  if (editing || openEditor || !writable || !bodyReady) return <StudioEditor key={`${edition.id}:${edition.updatedAt}`} {...props} />;
   return <div className="studio-import-entry studio-writing-paper">
     <Link className="studio-writing-back" href="/admin/editorial">← Editorial</Link>
     <h1>Importar artículo</h1>
@@ -261,26 +195,9 @@ function editableMedia(block: DraftEdition["bodyBlocks"][number]) {
   }
 }
 
-function StudioEditor({ edition, summary, sections, initialAnchor, bodyReady, writable }: StudioEditorProps) {
+function StudioEditor(props: StudioEditorProps & EditorPublication) {
+  const { edition, summary, bodyReady, writable } = props;
   const router = useRouter();
-  const [form, setForm] = useState<Fields>(() => ({
-    title: edition.title, dek: edition.dek ?? "", excerpt: edition.excerpt ?? "",
-    seoTitle: edition.seoTitle ?? "", seoDescription: edition.seoDescription ?? "", summary: summary ?? "",
-  }));
-  const [saved, setSaved] = useState(form);
-  const [body, setBody] = useState(() => {
-    const lastAnchor = edition.bodyBlocks.at(-1)?.anchorId;
-    return lastAnchor && sections.some(({ anchorId }) => anchorId === lastAnchor)
-      ? sections : [...sections, newSection(initialAnchor)];
-  });
-  const [savedBody, setSavedBody] = useState(sections);
-  const [storedBlocks, setStoredBlocks] = useState(edition.bodyBlocks);
-  const [lastSaved, setLastSaved] = useState<string | null>(null);
-  const [revision, setRevision] = useState(edition.updatedAt);
-  const [status, setStatus] = useState<"ready" | "saving" | "error" | "conflict">("ready");
-  const [message, setMessage] = useState("");
-  const [recovery, setRecovery] = useState<Fields | null>(null);
-  const [recoveredText, setRecoveredText] = useState("");
   const [action, setAction] = useState<"publish" | "unpublish" | "delete" | null>(null);
   const [typedSlug, setTypedSlug] = useState("");
   const [releasing, setReleasing] = useState(false);
@@ -297,24 +214,16 @@ function StudioEditor({ edition, summary, sections, initialAnchor, bodyReady, wr
   const subtitle = useRef<HTMLTextAreaElement>(null);
   const nextFocus = useRef<string | null>(null);
   const releasePending = releasing || refreshing;
-  const locked = useRef(false);
-  const metadataDirty = fields.some(([name]) => form[name] !== saved[name]);
-  const changedSections = useMemo(() => body.filter((section) => {
-    const previous = savedBody.find((savedSection) => savedSection.anchorId === section.anchorId);
-    return previous ? section !== previous : Boolean(section.heading.trim() || richTextPlainText(section.content).trim());
-  }), [body, savedBody]);
-  const dirty = metadataDirty || changedSections.length > 0;
+  const { form, setForm, body, setBody, savedBody, storedBlocks, lastSaved, revision, setRevision, status, setStatus,
+    message, setMessage, recovery, recoveredText, recoveryKey, dirty, saveDisabled, beginMutation, endMutation, save, recover } = useStudioDraft(props, releasePending);
   const hasBody = storedBlocks.length > 0 || savedBody.length > 0;
-  const valid = form.title.trim().length >= 4;
   const language = edition.language.toLowerCase();
   const locale = language === "es" || language === "en" ? language : null;
   const published = edition.published[0];
-  const recoveryKey = `journal:studio:${edition.id}`;
   const mutationPendingOrStale = releasePending || status === "saving" || status === "conflict";
   const blocked = dirty || mutationPendingOrStale;
   const confirmLabel = action === "publish" ? "Publicar" : action === "unpublish" ? "Retirar" : "Eliminar edición";
   const readOnly = !writable || releasePending;
-  const saveDisabled = readOnly || !valid || status === "saving" || status === "conflict";
   const wordCount = useMemo(() => body.reduce((words, section) => {
     const text = [section.heading, richTextPlainText(section.content)].join(" ").trim();
     return words + (text ? text.split(/\s+/u).length : 0);
@@ -329,81 +238,6 @@ function StudioEditor({ edition, summary, sections, initialAnchor, bodyReady, wr
     ...manuscript.map((block) => ({ block, text: block.anchorId ? sectionByAnchor.get(block.anchorId) : undefined })),
     ...body.flatMap((section, index) => storedAnchors.has(section.anchorId) ? [] : [{ block: undefined, text: { section, index } }]),
   ];
-
-  const save = useCallback(async () => {
-    if (locked.current || !writable || !valid || status === "conflict") return;
-    if (!dirty) {
-      setMessage("El borrador está al día.");
-      return;
-    }
-    if (!bodyReady && !metadataDirty) {
-      try {
-        sessionStorage.setItem(recoveryKey, JSON.stringify({ revision, form, body }));
-        setMessage("El texto se conserva en esta pestaña. Hygraph todavía no puede guardarlo.");
-      } catch {
-        setMessage("Esta pestaña no pudo guardar una copia. Copia el texto antes de salir.");
-      }
-      return;
-    }
-    if (bodyReady && changedSections.some((section) => !section.heading.trim() && !richTextPlainText(section.content).trim())) {
-      setMessage("Escribe el texto de las secciones nuevas o quítalas antes de guardar.");
-      return;
-    }
-    if (bodyReady && !studioSections.safeParse(changedSections).success) {
-      setMessage(messages.invalid_body);
-      return;
-    }
-    locked.current = true;
-    setStatus("saving");
-    setMessage("");
-    try {
-      const result = await send({ action: "save", id: edition.id, revision, ...form,
-        summary: summary !== null && form.summary !== saved.summary ? form.summary : undefined,
-        sections: bodyReady && changedSections.length ? changedSections : undefined });
-      if (!result.revision) throw new Error("missing_result");
-      setSaved(form);
-      if (bodyReady) setSavedBody(body.filter((section) => savedBody.includes(section) || changedSections.includes(section)));
-      if (result.savedSections) {
-        const savedSections = result.savedSections;
-        setStoredBlocks((current) => {
-          const ids = new Set(current.map(({ id }) => id));
-          return [...current, ...savedSections.filter(({ id }) => !ids.has(id))];
-        });
-      }
-      setRevision(result.revision);
-      setStatus("ready");
-      setLastSaved(new Date().toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" }));
-      setMessage(!bodyReady && changedSections.length ? "Metadatos guardados en Hygraph. El cuerpo sigue pendiente." : "Borrador guardado.");
-      if (bodyReady || !changedSections.length) {
-        try {
-          const copy = JSON.stringify({ revision, form, body });
-          if (sessionStorage.getItem(recoveryKey) === copy) sessionStorage.removeItem(recoveryKey);
-        } catch { /* Storage can be disabled. */ }
-      }
-    } catch (cause) {
-      setStatus(cause instanceof Error && cause.message === "revision_conflict" ? "conflict" : "error");
-      setMessage(errorMessage(cause));
-    } finally {
-      locked.current = false;
-    }
-  }, [body, bodyReady, changedSections, dirty, edition.id, form, metadataDirty, recoveryKey, revision, saved.summary, savedBody, status, summary, valid, writable]);
-
-  useEffect(() => {
-    if (!writable || !valid || status !== "ready" || releasePending || (!metadataDirty && (!bodyReady || !changedSections.length))) return;
-    if (bodyReady && changedSections.some((section) => !section.heading.trim() && !richTextPlainText(section.content).trim())) return;
-    const timer = window.setTimeout(() => void save(), 1200);
-    return () => window.clearTimeout(timer);
-  }, [bodyReady, changedSections, metadataDirty, releasePending, save, status, valid, writable]);
-
-  useEffect(() => {
-    function saveShortcut(event: KeyboardEvent) {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "s") return;
-      event.preventDefault();
-      if (!saveDisabled && !event.repeat) void save();
-    }
-    window.addEventListener("keydown", saveShortcut);
-    return () => window.removeEventListener("keydown", saveShortcut);
-  }, [save, saveDisabled]);
 
   useEffect(() => {
     const anchor = nextFocus.current;
@@ -421,36 +255,6 @@ function StudioEditor({ edition, summary, sections, initialAnchor, bodyReady, wr
     focusBody();
     return () => observer.disconnect();
   }, [body.length]);
-
-  useEffect(() => {
-    if (!writable || !dirty) return;
-    try { sessionStorage.setItem(recoveryKey, JSON.stringify({ revision, form, body })); } catch { /* Storage can be disabled. */ }
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [body, dirty, form, recoveryKey, revision, writable]);
-
-  function recover() {
-    try {
-      const entry = JSON.parse(sessionStorage.getItem(recoveryKey) || "null");
-      if (!entry || fields.some(([name, , limit]) => typeof entry.form?.[name] !== "string" || entry.form[name].length > limit)) {
-        setMessage("Esta pestaña no tiene cambios guardados para recuperar.");
-        return;
-      }
-      const recoveredBody = studioSections.safeParse(entry.body).data;
-      if (entry.revision !== revision || status === "conflict") {
-        setRecovery(entry.form as Fields);
-        setRecoveredText(recoveredBody?.map(({ heading, content }) => [heading, richTextPlainText(content)].filter(Boolean).join("\n")).join("\n\n") || "");
-        setMessage("La revisión cambió. Copia los campos recuperados que quieras conservar.");
-        return;
-      }
-      setForm(entry.form as Fields);
-      if (recoveredBody) setBody(recoveredBody);
-      setMessage("Cambios recuperados.");
-    } catch {
-      setMessage("La recuperación local no está disponible.");
-    }
-  }
 
   function patchSection(anchorId: string, change: Partial<Pick<StudioSection, "heading" | "content">>) {
     setBody((current) => current.map((section) => section.anchorId === anchorId ? { ...section, ...change } : section));
@@ -479,15 +283,14 @@ function StudioEditor({ edition, summary, sections, initialAnchor, bodyReady, wr
   }
 
   async function confirmAction() {
-    if (!writable || !locale || !action || mutationPendingOrStale || locked.current ||
+    if (!writable || !locale || !action || mutationPendingOrStale ||
       (action === "delete" ? typedSlug !== edition.slug : dirty)) return;
     const expected = action === "unpublish" ? published?.updatedAt : revision;
-    if (!expected) return;
-    locked.current = true;
+    if (!expected || !beginMutation()) return;
     setReleasing(true);
     setMessage("");
     try {
-      const result = await send({ action, id: edition.id, locale, slug: edition.slug, revision: expected });
+      const result = await sendStudioCommand({ action, id: edition.id, locale, slug: edition.slug, revision: expected });
       if (action === "delete") {
         if (!result.deleted) throw new Error("missing_result");
         try { sessionStorage.removeItem(recoveryKey); } catch { /* Storage can be disabled. */ }
@@ -500,9 +303,9 @@ function StudioEditor({ edition, summary, sections, initialAnchor, bodyReady, wr
       startRefresh(() => router.refresh());
     } catch (cause) {
       if (cause instanceof Error && cause.message === "revision_conflict") setStatus("conflict");
-      setMessage(errorMessage(cause));
+      setMessage(studioErrorMessage(cause));
     } finally {
-      locked.current = false;
+      endMutation();
       setReleasing(false);
     }
   }
@@ -512,11 +315,10 @@ function StudioEditor({ edition, summary, sections, initialAnchor, bodyReady, wr
   }, [removal]);
 
   async function saveStructure(command: Extract<StudioCommand, { action: "insertBlock" | "editBlock" | "deleteBlock" }>) {
-    if (!writable || !bodyReady || blocked || locked.current) throw new Error("Guarda los cambios pendientes y vuelve a intentarlo.");
-    locked.current = true;
+    if (!writable || !bodyReady || blocked || !beginMutation()) throw new Error("Guarda los cambios pendientes y vuelve a intentarlo.");
     setReleasing(true);
     try {
-      const result = await send(command);
+      const result = await sendStudioCommand(command);
       const savedRevision = result.revision;
       if (!savedRevision) throw new Error("missing_result");
       setRevision(savedRevision);
@@ -524,9 +326,9 @@ function StudioEditor({ edition, summary, sections, initialAnchor, bodyReady, wr
       startRefresh(() => router.replace(`/admin/editorial/${edition.id}?revision=${encodeURIComponent(savedRevision)}`, { scroll: false }));
     } catch (cause) {
       if (cause instanceof Error && cause.message === "revision_conflict") setStatus("conflict");
-      throw new Error(errorMessage(cause));
+      throw new Error(studioErrorMessage(cause));
     } finally {
-      locked.current = false;
+      endMutation();
       setReleasing(false);
     }
   }
@@ -544,6 +346,7 @@ function StudioEditor({ edition, summary, sections, initialAnchor, bodyReady, wr
       const { blockId, scope, expectedIds } = removal;
       await saveStructure({ action: "deleteBlock", id: edition.id, revision, blockId, scope, expectedIds });
       removeDialog.current?.close();
+      requestAnimationFrame(() => document.getElementById("journal-main")?.focus({ preventScroll: true }));
     } catch (error) {
       setRemoveError(error instanceof Error ? error.message : "No se pudo eliminar el contenido.");
     }
@@ -765,11 +568,13 @@ function StudioEditor({ edition, summary, sections, initialAnchor, bodyReady, wr
             </div>
           </div> : <div className="studio-actions">
             <button type="button" className="button primary" disabled={blocked || !hasBody}
-              onClick={() => setAction("publish")}>{published ? "Publicar cambios" : "Publicar"}</button>
+              onClick={() => setAction("publish")}>{published ? "Publicar cambios ahora" : "Publicar ahora"}</button>
             {published && <button type="button" className="button secondary" disabled={blocked} onClick={() => setAction("unpublish")}>Retirar</button>}
             <button type="button" className="button studio-danger" disabled={mutationPendingOrStale}
               onClick={() => { setTypedSlug(""); setAction("delete"); }}>Eliminar edición</button>
           </div>}
+          {!action && <StudioSchedule id={edition.id} locale={locale} slug={edition.slug} revision={revision}
+            schedule={props.schedule} disabled={blocked} hasBody={hasBody} workerConfigured={props.workerConfigured} />}
         </section>}
         {showMessage && <p role="status">{message}</p>}
       </div>}

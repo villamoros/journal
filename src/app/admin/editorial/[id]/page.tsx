@@ -9,6 +9,7 @@ import { StudioShell } from "@/components/studio-shell";
 import { studioId } from "@/modules/studio/contracts";
 import { editableTextSection, plainSummary } from "@/modules/studio/repository";
 import { loadStudioData, requireStudioPageOwner, studioAccess, studioRepository } from "@/modules/studio/service";
+import { publicationSchedule } from "@/modules/studio/publication-schedule";
 
 export const metadata = { title: "Editor — Journal Studio", robots: { index: false, follow: false } };
 
@@ -20,7 +21,7 @@ export default async function Page({ params, searchParams }: {
   const access = studioAccess();
   if (!id.success || !access.drafts) notFound();
   const repository = studioRepository();
-  const schema = await loadStudioData(repository.bodyReady);
+  const [schema, scheduled] = await Promise.all([loadStudioData(repository.bodyReady), loadStudioData(() => publicationSchedule(id.data))]);
   const bodyReady = schema.available && schema.data;
   const revision = z.iso.datetime({ offset: true }).safeParse((await searchParams).revision);
   const read = () => repository.get(id.data, bodyReady);
@@ -40,6 +41,9 @@ export default async function Page({ params, searchParams }: {
     <Link href="/admin/editorial">← Volver a Editorial</Link>
   </StudioShell>;
   const { summary, bodyBlocks, ...edition } = result.data;
+  const job = scheduled.available ? scheduled.data : undefined;
+  const schedule = job?.status === "pending" || job?.status === "failed"
+    ? { at: job.scheduled_at.toISOString(), status: job.status, stale: job.revision !== edition.updatedAt, error: job.error_code } as const : undefined;
   const sections = bodyBlocks.flatMap((block) => {
     const section = editableTextSection(block);
     return section ? [section] : [];
@@ -48,6 +52,7 @@ export default async function Page({ params, searchParams }: {
     <StudioEditorEntry key={edition.id}
       edition={{ ...edition, bodyBlocks }}
       summary={summary ? plainSummary(summary.raw) : ""} sections={sections}
-      initialAnchor={`section-${randomUUID()}`} bodyReady={bodyReady} writable={access.write} openEditor={revision.success} />
+      initialAnchor={`section-${randomUUID()}`} bodyReady={bodyReady} writable={access.write} openEditor={revision.success}
+      schedule={schedule} workerConfigured={Boolean(process.env.CRON_SECRET?.trim())} />
   </StudioShell>;
 }

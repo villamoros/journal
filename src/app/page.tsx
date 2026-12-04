@@ -1,9 +1,9 @@
 import { EditorialHome } from "@/components/editorial-home";
-import { journalHomeAlternates } from "@/shared/config/site-url";
+import { journalPathAlternates } from "@/shared/config/site-url";
 
 export const metadata = {
   title: "Villamoros Journal — Ideas, sistemas y tecnología",
-  alternates: journalHomeAlternates("es"),
+  alternates: journalPathAlternates("es"),
 };
 
 export default function Page() {
