@@ -10,7 +10,7 @@
 .studio-insert-link, .studio-insert-link label { display: grid; gap: 8px; }
 .studio-insert-link input { width: 100%; }
 .studio-insert-link p { margin: 0; }
-.studio-writing-surface { min-height: 112px; overflow-wrap: anywhere; font: clamp(18px, 2.1vw, 21px)/1.64 var(--serif); }
+.studio-writing-surface { min-height: 112px; overflow-wrap: anywhere; font: 300 17px/1.65 var(--sans); }
 .studio-writing-placeholder { min-height: 112px; color: var(--muted); }
 .studio-manuscript-section:last-of-type .studio-writing-surface { min-height: 28vh; }
 .studio-writing-surface > :first-child { margin-top: 0; }
@@ -53,7 +53,7 @@
   background: transparent; resize: none; outline-offset: 4px; overflow-wrap: anywhere;
 }
 .studio-manuscript .studio-manuscript-title { min-height: 1.04em; font: 400 clamp(39px, 5.8vw, 74px)/1.04 var(--serif); letter-spacing: -.047em; }
-.studio-manuscript .studio-manuscript-subtitle { min-height: 1.5em; margin-top: 13px; font: 400 clamp(20px, 2.8vw, 28px)/1.35 var(--serif); color: var(--muted); }
+.studio-manuscript .studio-manuscript-subtitle { min-height: 1.5em; margin-top: 13px; font: 300 clamp(18px, 1.6vw, 22px)/1.65 var(--sans); color: var(--muted); }
 .studio-manuscript textarea::placeholder { color: var(--muted); opacity: 1; }
 .studio-manuscript-section { min-width: 0; margin-top: 20px; padding-top: 10px; border-top: 1px solid var(--line); }
 .studio-manuscript-section > h2 { margin: 24px 0 0; font: 400 clamp(26px, 4vw, 36px)/1.12 var(--serif); overflow-wrap: anywhere; }
